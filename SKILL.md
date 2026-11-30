@@ -184,7 +184,9 @@ wallet>` and quote this turn's output; for orders or cash run `orders` or `balan
 
 ### Duty usage
 
-One bet at the best ask ("bet $3 on YES, once"): pick the market in chat first (`references/duty.md`), then file the `outcome-bet` template with
+A bet your owner asks for now is placed from chat (step 6), never a duty. When a bet is a duty
+(at a later time, on a condition, or unattended), pick the market in chat first
+(`references/duty.md`), then file the `outcome-bet` template with
 `duty_create {recipe, params}` and write no code. Its `OUTCOME_SCRIPTS` is the full path
 `echo ${BEVO_SKILLS_DIR:-$HOME/skills}/outcome-xyz/scripts` prints.
 File it with its own new wallet and `"autoExecute": true` (`references/duty.md`); its funding
