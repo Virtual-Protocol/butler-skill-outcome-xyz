@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.4.0
+
+- `SKILL.md` lists its template: `metadata.butler.templates: ["outcome-bet"]`. A butler that
+  installs this skill from its GitHub link installs `templates/outcome-bet` with it, so the
+  template no longer has to be in the hub's `templates.json`.
+- Positions and orders name template markets in words: `venue.mjs` reads `outcomeTemplates` beside
+  `outcomeMeta` and renders names like `template:priceTouch` (e.g. "BTC touches 55000 by Dec 1,
+  00:00 UTC (Yes)" instead of "Outcome market 44963 (Yes)").
+
 ## 2.3.2
 
 - Docs only: `references/duty.md` gains "Reading a bet's result": a placed order's top-level

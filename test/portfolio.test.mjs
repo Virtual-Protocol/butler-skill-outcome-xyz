@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parseSideCoin } from "@outcome.xyz/hip4";
 import { SkillError } from "../scripts/lib/common.mjs";
 import { readFileSync } from "node:fs";
-import { precheck as precheckVenue, withdraw as withdrawVenue, runVenue, sellPrice, sellCloid, runKeyFor } from "../scripts/venue.mjs";
+import { precheck as precheckVenue, withdraw as withdrawVenue, runVenue, sellPrice, sellCloid, runKeyFor, titleBook } from "../scripts/venue.mjs";
 import { getPositions, getOpenOrders, getBalances, toPortfolio, readPortfolio, mapVenueError, readAddress } from "../scripts/lib/portfolio.mjs";
 
 const WALLET = "0x1111111111111111111111111111111111111111";
@@ -480,4 +480,23 @@ test("venue cloids are deterministic per wallet, coin and run", () => {
   assert.equal(a, sellCloid(VENUE_WALLET_ID, "#291020", runKeyFor(25, 1_800_000_100_000)));
   assert.notEqual(a, sellCloid(VENUE_WALLET_ID, "#291021", runKeyFor(25, 1_800_000_000_000)));
   assert.notEqual(a, sellCloid("other", "#291020", runKeyFor(25, 1_800_000_000_000)));
+});
+
+test("venue titles render template market names from outcomeTemplates", () => {
+  const meta = {
+    outcomes: [
+      { outcome: 44963, name: "template:priceTouch", description: "perp:BTC|seconds:3|target:55000|time:20261201-0000", sideSpecs: [{ name: "template:Yes" }, { name: "template:No" }] },
+      { outcome: 45943, name: "template:sportsContestWinner", description: "competition:NFL|stage:Regular Season|participantA:Tampa Bay Buccaneers|participantB:Carolina Panthers|shortNameA:TB|shortNameB:CAR", sideSpecs: [{ name: "template:{shortNameA}" }, { name: "template:{shortNameB}" }] },
+      { outcome: 1490, name: "Plain market", description: "", sideSpecs: [{ name: "Yes" }, { name: "No" }] },
+    ],
+  };
+  const templates = [
+    { id: "priceTouch", name: "{perp} touches {target} by {time}", keywords: [["perp", "hlPerp"], ["target", "uDecimal"], ["time", "dateTime"]] },
+    { id: "sportsContestWinner", name: "{competition} {stage}: {participantA} v {participantB}", keywords: [["participantA", "string"]] },
+  ];
+  const title = titleBook(meta, templates);
+  assert.equal(title("#449630"), "BTC touches 55000 by Dec 1, 00:00 UTC (Yes)");
+  assert.equal(title("#459431"), "NFL Regular Season: Tampa Bay Buccaneers v Carolina Panthers (CAR)");
+  assert.equal(title("#14900"), "Plain market (Yes)");
+  assert.equal(titleBook(meta)("#449630"), "Outcome market 44963 (Yes)");
 });

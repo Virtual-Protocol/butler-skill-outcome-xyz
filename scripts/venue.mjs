@@ -72,10 +72,64 @@ function cleanName(name) {
   return s;
 }
 
-export function titleBook(meta) {
+const STAMP_RE = /^(\d{4})(\d{2})(\d{2})(?:-(\d{2})(\d{2}))?$/;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function stampText(hint, raw) {
+  const value = String(raw).trim();
+  const m = (hint === "dateTime" || hint === "date") && STAMP_RE.exec(value);
+  if (!m) return value;
+  const month = MONTHS[Number(m[2]) - 1];
+  if (!month) return value;
+  const day = Number(m[3]);
+  if (hint === "date") return `${month} ${day}, ${m[1]}`;
+  return `${month} ${day}, ${m[4] ?? "00"}:${m[5] ?? "00"} UTC`;
+}
+
+function descriptionValues(description) {
+  const values = {};
+  for (const raw of String(description ?? "").split("|")) {
+    const cut = raw.indexOf("metadata=");
+    const part = cut < 0 ? raw : raw.slice(0, cut).trimEnd();
+    const at = part.indexOf(":");
+    if (at > 0) values[part.slice(0, at)] = part.slice(at + 1);
+  }
+  return values;
+}
+
+function fillTemplate(text, values, hints) {
+  let missing = false;
+  const out = String(text).replace(/\{(\w+)\}/g, (_, key) => {
+    if (values[key] === undefined) {
+      missing = true;
+      return "";
+    }
+    return stampText(hints.get(key), values[key]);
+  });
+  return missing ? null : cleanName(out);
+}
+
+function readableNames(outcome, templatesById) {
+  const name = String(outcome?.name ?? "");
+  const template = name.startsWith("template:") ? templatesById.get(name.slice("template:".length)) : null;
+  const values = descriptionValues(outcome?.description);
+  const hints = new Map(Array.isArray(template?.keywords) ? template.keywords : []);
+  const side = (spec) => {
+    const raw = String(spec?.name ?? "");
+    if (!raw.startsWith("template:")) return cleanName(raw);
+    return fillTemplate(raw.slice("template:".length), values, hints);
+  };
+  return {
+    name: cleanName(name) ?? (template ? fillTemplate(template.name, values, hints) : null),
+    sides: (outcome?.sideSpecs ?? []).map(side),
+  };
+}
+
+export function titleBook(meta, templates = null) {
+  const templatesById = new Map((Array.isArray(templates) ? templates : []).map((t) => [t?.id, t]));
   const byOutcome = new Map();
   for (const o of Array.isArray(meta?.outcomes) ? meta.outcomes : []) {
-    byOutcome.set(Number(o.outcome), { name: cleanName(o.name), sides: (o.sideSpecs ?? []).map((s) => cleanName(s?.name)) });
+    byOutcome.set(Number(o.outcome), readableNames(o, templatesById));
   }
   return (coin) => {
     const digits = coin.slice(1);
@@ -112,8 +166,11 @@ export async function readOutcomeState(address, { info = hlInfo } = {}) {
     info({ type: "openOrders", user: address }),
     info({ type: "allMids" }),
   ]);
-  const meta = await info({ type: "outcomeMeta" }).catch(() => null);
-  const title = titleBook(meta);
+  const [meta, templates] = await Promise.all([
+    info({ type: "outcomeMeta" }).catch(() => null),
+    info({ type: "outcomeTemplates" }).catch(() => null),
+  ]);
+  const title = titleBook(meta, templates);
   const balances = (spot?.balances ?? [])
     .filter((b) => BALANCE_COIN_RE.test(String(b?.coin ?? "")))
     .map((b) => {
