@@ -1,7 +1,7 @@
 ---
 name: outcome-xyz
 description: "Bet on Outcome.xyz prediction markets (Hyperliquid HIP-4): find markets, fund or withdraw from Hyperliquid, set up the trading key, place or cancel limit orders, read positions. Runs scripts."
-version: 2.3.1
+version: 2.3.2
 metadata: {"butler":{"moneyMoving":true,"venue":{"id":"outcomexyz","precheck":["node","scripts/venue.mjs","precheck"],"withdraw":["node","scripts/venue.mjs","withdraw"]},"portfolio":{"script":"scripts/portfolio.mjs","site":"https://outcome.xyz","name":"Outcome","chains":["evm"]},"keywords":["prediction market","outcome","outcome.xyz","HIP-4","hyperliquid prediction","bet on","buy yes","buy no","sell prediction","prediction positions","prediction balance","cancel prediction order","deposit hyperliquid","withdraw from hyperliquid","withdraw prediction","trading key"],"requires":{"bins":["acp","bevo-wallet","node","npm"]}}}
 ---
 
@@ -113,7 +113,9 @@ A card step waits ~1.5 min: tell your owner BEFORE you run it. Per script:
    ```
 
    Fill now: best ask (buy) / best bid (sell) plus `--tif FAK`; default GTC rests. Selling
-   needs the shares. Report `orderStatus` (`filled` or `resting`).
+   needs the shares. Whether it filled is `data.orderStatus` (`filled` or `resting`), with
+   `data.filledShares`; the top-level `status` is `done` either way. Every script's flags and
+   output fields: `references/commands.md`.
 
 7. [FIXED] **Cancel** one order (id from `account.mjs`); `--all` cancels every one:
 

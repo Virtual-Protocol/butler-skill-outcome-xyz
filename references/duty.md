@@ -41,11 +41,38 @@ order), never from a run's own locals, which a crash loses.
 
 A duty calls every command by its bare name (`["acp", "trade", ...]`, `bevo-wallet`, `node`),
 never by an absolute path: the duty's own launchers on its PATH carry its session and wallet,
-so an absolute path would run without them (the wrong wallet, or no session at all).
+so an absolute path would run without them (the wrong wallet, or no session at all). The script
+after `node` keeps its full path (`<skills dir>/outcome-xyz/scripts/place_bet.mjs`).
 
 A duty runs these scripts and `acp` the way the duty-code skill shows and reads the answer from
 the result it gives back; it never parses either output by hand. `acp ... --json` puts `code` at
 the top and `error` is a sentence, while these scripts nest `error: {code, message, hint}`.
+
+## Reading a bet's result
+
+Every output field of every script is in `references/commands.md`. Use those names exactly;
+never guess one (`filledSize`, `filled`, `avgPrice` do not exist).
+
+```python
+bet = bevo.run(["node", f"{SCRIPTS}/place_bet.mjs", "--market", market, "--outcome", "YES",
+                "--side", "buy", "--size", str(size), "--price", str(price), "--tif", "FAK",
+                "--idempotency-key", key])
+if bet.ok is True:
+    order = bet.get("orderStatus")      # "filled" or "resting"
+    shares = bet.num("filledShares")    # shares bought; None unless filled
+```
+
+- `bet.status` is `done` for every order that was placed, filled or not: never test it for
+  `filled`. Whether it filled is `orderStatus`.
+- A `--tif FAK` order that matched nothing is not placed: `bet.ok` is False with code
+  `EXCHANGE_ERROR`. Nothing was bought; the next try is a new order under a new key.
+- `bet.ok is None` (timeout, no JSON): it may have filled. Read `account.mjs` for the order or a
+  fill before anything else; never place it again under a new key.
+
+**Once it filled, the duty is done.** In the same run, save it in `bevo.state` (shares, price)
+and call `bevo.done(...)`. Every later tick reads `bevo.state` first and never goes back to
+`status.mjs`: after a buy the cash is below `--need`, so status answers `needs_deposit` again,
+and a duty that waits for that deposit waits forever.
 
 ## Which wallet a run uses
 
