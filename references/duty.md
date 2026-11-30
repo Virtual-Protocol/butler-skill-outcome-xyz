@@ -89,6 +89,14 @@ and continue. Never deposit again: bridge and first-send fees mean the full amou
 arrives. If unsure whether the deposit landed, wait and read; never resend with a new key or a
 new amount.
 
+## Picking the market
+
+Pick the market in chat, before filing: `markets.mjs --query ...`, then `markets.mjs --id <id>`
+for its book, and confirm it with the owner. The duty gets that one market id as a param and reads
+only it (`markets.mjs --id <id>`). A duty never scans a list of markets at run time: each read is a
+Hyperliquid request, and a 15-market scan per tick hits the 429 rate limit. Scan in the duty only
+when the owner asked it to choose by a rule over time ("the first BTC market under 0.4").
+
 ## Each tick
 
 `status.mjs`, then `place_bet.mjs` or `cancel.mjs` as the owner instructed, each with the
