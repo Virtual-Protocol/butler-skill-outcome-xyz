@@ -184,6 +184,9 @@ wallet>` and quote this turn's output; for orders or cash run `orders` or `balan
 
 ### Duty usage
 
+One bet at the best ask ("bet $3 on YES, once"): file the `outcome-bet` template with
+`duty_create {recipe, params}` and write no code. Its `OUTCOME_SCRIPTS` is the full path
+`echo ${BEVO_SKILLS_DIR:-$HOME/skills}/outcome-xyz/scripts` prints.
 File it with its own new wallet and `"autoExecute": true` (`references/duty.md`); its funding
 card (USDC on Base) is fine, step 2 deposits from any chain. Each tick: status, then place_bet or cancel with the slot key.
 `walletScope: "main"` before the first money step: say in the duty's first note that it
