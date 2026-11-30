@@ -353,7 +353,8 @@ export async function withdraw({ walletId, address, mode }, deps = {}) {
   let state;
   try {
     state = kind === "evm" ? await readOutcomeState(address, { info }) : null;
-  } catch {
+  } catch (err) {
+    console.error(`[outcome-xyz] venue state unreadable: ${err?.code ?? ""} ${err?.message ?? err}`);
     state = null;
   }
   if (!pinned) {
