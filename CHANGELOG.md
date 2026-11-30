@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.3.2
+
+- Docs only: `references/duty.md` gains "Reading a bet's result": a placed order's top-level
+  `status` is always `done`; whether it filled is `data.orderStatus` (`filled` or `resting`) with
+  `data.filledShares`; an unmatched FAK is `EXCHANGE_ERROR` with nothing bought. Once a bet
+  filled, the duty saves it in its state and finishes in the same run, and never goes back to
+  `status.mjs` (whose `needs_deposit` after a buy would hold it forever).
+- `SKILL.md` step 6 names the same fields and links `references/commands.md`, so the hub
+  installs it with the skill.
+- The script after `node` keeps its full path; only the command itself is a bare name.
+
 ## 2.3.1
 
 - Docs only: a duty reads the result of scripts and `acp` the way the duty-code skill shows and
