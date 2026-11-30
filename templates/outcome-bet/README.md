@@ -6,16 +6,18 @@ finishes. It needs the `outcome-xyz` skill installed: it runs that skill's scrip
 status → deposit once → trading key → spot USDC → buy at best ask (FAK) → filled → done
 ```
 
-It checks once a minute. Each run takes one step:
+It checks once a minute, and each run calls the skill's `bet.mjs`, the same command a bet
+from chat runs. The duty's only extra step is its funding card when it is filed (USDC from the
+owner's wallet to the duty wallet); the bet itself is the skill's one implementation:
 
-- **Deposit once.** When the account has no USDC on Hyperliquid it sends one acp move from
-  the duty wallet (the size the skill's `status.mjs` suggests, at least 5.5 USDC), keeps its
-  key, and then only waits for the credit. It never deposits a second time.
-- **Trading key and spot.** It runs `setup_agent.mjs` and `ensure_spot.mjs` when the skill's
-  status asks for them; a duty with its own auto-execute wallet signs these with no card.
+- **Deposit once.** With no USDC on Hyperliquid, `bet.mjs` sends one acp move from the duty
+  wallet (the size `status.mjs` suggests, at least 5.5 USDC) under a fixed key, so every later
+  run only waits for the credit. It never deposits a second time.
+- **Trading key and spot.** It runs `setup_agent.mjs` and `ensure_spot.mjs` when status asks;
+  a duty with its own auto-execute wallet signs these with no card.
 - **The bet.** It reads the side's best ask, buys `floor(BUDGET_USD / ask)` whole shares at
-  that price with a fill-or-kill order, and finishes with one note and one push once it
-  filled. Whether it filled is read from `data.orderStatus` / `data.filledShares`.
+  that price with a fill-or-kill order, and the duty finishes with one note and one push once
+  it filled.
 
 | Setting | Meaning |
 | --- | --- |

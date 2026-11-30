@@ -8,6 +8,11 @@
 - Positions and orders name template markets in words: `venue.mjs` reads `outcomeTemplates` beside
   `outcomeMeta` and renders names like `template:priceTouch` (e.g. "BTC touches 55000 by Dec 1,
   00:00 UTC (Yes)" instead of "Outcome market 44963 (Yes)").
+- One bet command, `scripts/bet.mjs`, for chat and duties alike: status, one acp deposit, trading
+  key, spot, the best ask, `floor(usd / ask)` shares, one FAK buy, under one idempotency key.
+  The `outcome-bet` template's code now only calls it; a duty's one extra step is its funding
+  card. A bet asked for now is placed from chat; the template is for a bet that is a duty.
+- A duty reads one market id picked in chat; it never scans markets at run time.
 
 ## 2.3.2
 

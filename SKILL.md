@@ -28,7 +28,7 @@ If it fails, say so and stop. Scripts live at
 in every command. The scripts: `scripts/status.mjs`, `scripts/markets.mjs`,
 `scripts/account.mjs`, `scripts/setup_agent.mjs`, `scripts/deposit.mjs`,
 `scripts/ensure_spot.mjs`, `scripts/ensure_perps.mjs`, `scripts/withdraw.mjs`,
-`scripts/place_bet.mjs`, `scripts/cancel.mjs`, `scripts/revoke_agent.mjs`,
+`scripts/place_bet.mjs`, `scripts/bet.mjs`, `scripts/cancel.mjs`, `scripts/revoke_agent.mjs`,
 `scripts/portfolio.mjs`.
 
 ### Credentials
@@ -49,11 +49,25 @@ A card step waits ~1.5 min: tell your owner BEFORE you run it. Per script:
 
 ### Never place an order unless
 
-1. Your owner chose market, side (YES/NO), buy/sell, shares and price, in this chat.
+1. Your owner chose the market, side (YES/NO) and the dollars (a buy with `bet.mjs`), or
+   buy/sell, shares and price (`place_bet.mjs`), in this chat.
 2. It is a **limit** order: whole shares, price 0.00001–0.99999, shares × price ≥ $2.
 3. You told them the cost and the loss case, then ran it once.
 
 ## Procedure
+
+**A bet (buy one side at the best ask) is ONE command, in chat and in a duty:** find the
+market (step 5), confirm it with your owner, then
+
+```sh
+node "${BEVO_SKILLS_DIR:-$HOME/skills}/outcome-xyz/scripts/bet.mjs" --market 37348 --outcome YES --usd 3 --idempotency-key pm-bet-1119-1033
+```
+
+It runs steps 1–6 itself (deposit once, key, spot, best ask, FAK) and answers `done` with
+`filledShares`, `price`, `costUsd`; never chain them by hand for a buy. `depositing`,
+`pending_owner_signature` (a card: tell your owner), `in_progress` → the SAME command again
+in 1–2 min. `NOT_FILLED` → nothing bought; retry with a NEW key. `ORDER_UNKNOWN` →
+`account.mjs` first. The steps below are for sells, resting orders, cancel and withdraw.
 
 1. [FIXED] **Status first, every errand.** Pass the order cost as `--need`:
 
@@ -149,9 +163,6 @@ A card step waits ~1.5 min: tell your owner BEFORE you run it. Per script:
 
 Read-only view of one wallet's Outcome bets, as `portfolio/v1`. No signer, no key, nothing
 printed but the JSON envelope; the exit code is always 0, so act on `ok` and `status`.
-`scripts/portfolio.mjs` composes the exports of `scripts/lib/portfolio.mjs`:
-`getPositions(wallet)`, `getOpenOrders(wallet)`, `getBalances(wallet)` and the pure
-`toPortfolio({wallet, positions, asOf})`.
 
 | Command | Prints |
 |---|---|
@@ -167,9 +178,7 @@ node "${BEVO_SKILLS_DIR:-$HOME/skills}/outcome-xyz/scripts/portfolio.mjs" --addr
 The Butler's sync also passes `--walletid <walletId>` for a Butler wallet; the read uses
 `--address` only. A lone `--wallet 0x...` (deprecated) still reads that address.
 
-```json
-{"ok":true,"status":"done","data":{"wallet":"<the --address address>","asOf":"2026-11-25T10:00:00.000Z","currency":"USD","valueUsd":12.5,"availableUsd":null,"positions":[{"id":"#291020","market":"Bulgaria v Iceland","outcome":"YES","side":"Yes","size":25,"unit":"shares","entryPrice":0.45,"markPrice":0.5,"valueUsd":12.5,"pnlUsd":1.25,"details":[{"label":"Coin","value":"#291020"},{"label":"Pays if it wins (USD)","value":"25"}]}],"orders":null},"error":null}
-```
+The full output shape and an example: `references/commands.md` § portfolio.mjs.
 
 `valueUsd` counts the bets only: shares × mark price (the live mid), for every outcome
 held. Cash on Hyperliquid and perps belong to the Hyperliquid read, so they are never in it.
@@ -184,16 +193,11 @@ wallet>` and quote this turn's output; for orders or cash run `orders` or `balan
 
 ### Duty usage
 
-A bet your owner asks for now is placed from chat (step 6), never a duty. When a bet is a duty
-(at a later time, on a condition, or unattended), pick the market in chat first
-(`references/duty.md`), then file the `outcome-bet` template with
-`duty_create {recipe, params}` and write no code. Its `OUTCOME_SCRIPTS` is the full path
-`echo ${BEVO_SKILLS_DIR:-$HOME/skills}/outcome-xyz/scripts` prints.
-File it with its own new wallet and `"autoExecute": true` (`references/duty.md`); its funding
-card (USDC on Base) is fine, step 2 deposits from any chain. Each tick: status, then place_bet or cancel with the slot key.
-`walletScope: "main"` before the first money step: say in the duty's first note that it
-trades the owner's main wallet.
-Run the close sweep BEFORE the duty is deleted: `references/duty.md`.
+A bet that is a duty (later, on a condition, unattended): pick the market in chat, then file
+the `outcome-bet` template (`duty_create {recipe, params}`, no code; it calls `bet.mjs`) with
+`OUTCOME_SCRIPTS` = what `echo ${BEVO_SKILLS_DIR:-$HOME/skills}/outcome-xyz/scripts` prints,
+its own new wallet and `"autoExecute": true`. Its one extra step is the funding card into the
+duty wallet (`references/duty.md`). Close sweep BEFORE delete: `references/duty.md`.
 Teardown (when a duty wallet is closed): sells every Outcome bet at market and cancels open Outcome orders. The cash stays in the Hyperliquid account for the Butler's own sweep. Run via `scripts/venue.mjs` (precheck / withdraw).
 
 ## Idempotency and retries

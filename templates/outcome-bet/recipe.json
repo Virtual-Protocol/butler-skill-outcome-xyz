@@ -16,8 +16,7 @@
     "timer"
   ],
   "keys": [
-    "outcome-bet:<duty>:deposit:<n>",
-    "outcome-bet:<duty>:bet:<n>"
+    "outcome-bet:<duty>:<n>"
   ],
   "params": {
     "type": "object",
@@ -62,7 +61,6 @@
   "status": {
     "starting": "Setting up · first check {next}",
     "depositing": "USDC deposit sent · next check {next}",
-    "deposit_card": "Deposit awaits your approval",
     "waiting_topup": "Waiting for a top-up to deposit",
     "preparing": "Preparing the account · next check {next}",
     "no_ask": "No {OUTCOME} seller now · next check {next}",

@@ -50,29 +50,16 @@ the top and `error` is a sentence, while these scripts nest `error: {code, messa
 
 ## Reading a bet's result
 
-Every output field of every script is in `references/commands.md`. Use those names exactly;
-never guess one (`filledSize`, `filled`, `avgPrice` do not exist).
+A duty bets with `bet.mjs` (the `outcome-bet` template does exactly this). Its fields are in
+`references/commands.md`; never guess one (`filledSize`, `filled`, `avgPrice` do not exist).
 
-```python
-bet = bevo.run(["node", f"{SCRIPTS}/place_bet.mjs", "--market", market, "--outcome", "YES",
-                "--side", "buy", "--size", str(size), "--price", str(price), "--tif", "FAK",
-                "--idempotency-key", key])
-if bet.ok is True:
-    order = bet.get("orderStatus")      # "filled" or "resting"
-    shares = bet.num("filledShares")    # shares bought; None unless filled
-```
-
-- `bet.status` is `done` for every order that was placed, filled or not: never test it for
-  `filled`. Whether it filled is `orderStatus`.
-- A `--tif FAK` order that matched nothing is not placed: `bet.ok` is False with code
-  `EXCHANGE_ERROR`. Nothing was bought; the next try is a new order under a new key.
-- `bet.ok is None` (timeout, no JSON): it may have filled. Read `account.mjs` for the order or a
-  fill before anything else; never place it again under a new key.
-
-**Once it filled, the duty is done.** In the same run, save it in `bevo.state` (shares, price)
-and call `bevo.done(...)`. Every later tick reads `bevo.state` first and never goes back to
-`status.mjs`: after a buy the cash is below `--need`, so status answers `needs_deposit` again,
-and a duty that waits for that deposit waits forever.
+- `status: done` and `orderStatus: "filled"`: it bought `filledShares` at `price`. Save it in
+  `bevo.state` and call `bevo.done(...)` in the same run; later ticks read `bevo.state` first.
+- `depositing`, `pending_owner_signature`, `in_progress`: run it again next tick with the SAME
+  key.
+- `NOT_FILLED`: nothing bought; the next try is a new key.
+- `ok` is None (timeout, no JSON) or `ORDER_UNKNOWN`: it may have filled. Run it again under
+  the SAME key: `already_placed` with `heldShares` says what the account holds.
 
 ## Which wallet a run uses
 
@@ -99,9 +86,10 @@ when the owner asked it to choose by a rule over time ("the first BTC market und
 
 ## Each tick
 
-`status.mjs`, then `place_bet.mjs` or `cancel.mjs` as the owner instructed, each with the
-tick's slot key as `--idempotency-key` (a re-fire is then `KEY_REUSED` / `alreadyDone`, never a
-second order). A missing or lapsed trading key is repaired by the trading script itself.
+A buy: `bet.mjs` (it checks status itself). A sell, a resting order or a cancel:
+`status.mjs`, then `place_bet.mjs` or `cancel.mjs` as the owner instructed. Each takes the
+tick's slot key as `--idempotency-key` (a re-fire is then `KEY_REUSED` / `alreadyDone` /
+`already_placed`, never a second order).
 
 ## Errand order
 
