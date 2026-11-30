@@ -10,6 +10,9 @@
 - `SKILL.md` step 6 names the same fields and links `references/commands.md`, so the hub
   installs it with the skill.
 - The script after `node` keeps its full path; only the command itself is a bare name.
+- New duty template `templates/outcome-bet` (v1): one bet at the best ask from the duty's own
+  wallet: deposit once, trading key, spot, a FAK buy, then it finishes on the fill. Settings
+  `OUTCOME_SCRIPTS`, `MARKET_ID`, `OUTCOME`, `BUDGET_USD`, `MAX_PRICE`. `SKILL.md` names it.
 
 ## 2.3.1
 
