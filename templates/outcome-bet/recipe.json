@@ -1,6 +1,5 @@
 {
   "id": "outcome-bet",
-  "version": 1,
   "description": "Place one Outcome.xyz bet: buy one side of a market at the best ask, then finish.",
   "keywords": [
     "outcome",

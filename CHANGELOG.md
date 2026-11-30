@@ -13,6 +13,8 @@
   The `outcome-bet` template's code now only calls it; a duty's one extra step is its funding
   card. A bet asked for now is placed from chat; the template is for a bet that is a duty.
 - A duty reads one market id picked in chat; it never scans markets at run time.
+- `templates/outcome-bet/recipe.json` carries no `version`: the template takes the skill's, so it is
+  `outcome-bet@2.4.0`.
 
 ## 2.3.2
 
