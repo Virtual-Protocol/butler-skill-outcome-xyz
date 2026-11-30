@@ -434,6 +434,7 @@ if (invokedDirectly()) {
   try {
     result = await runVenue(process.argv.slice(2));
   } catch (err) {
+    console.error(`[outcome-xyz] venue ${process.argv[2] ?? ""} failed: ${err?.code ?? ""} ${err?.message ?? err}`);
     if (process.env.SKILL_DEBUG) console.error(err);
     const failed = process.argv[2] === "withdraw"
       ? withdrawResult(process.argv.includes("--cash") ? "cash" : "all", { kept: [{ key: "venue", title: "Outcome", valueUsd: 0, reason: "unreadable" }] })
