@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { placeBet, parseBetArgs, depositAmount, sizeFor } from "../scripts/bet.mjs";
+import { placeBet, parseBetArgs, depositAmount, sizeFor, limitFor } from "../scripts/bet.mjs";
 
 const OPTS = { market: "50611", outcome: "YES", usd: 3, maxPrice: null, key: "k1", noDeposit: false, resume: "node bet.mjs" };
 const plenty = { budgetLeft: () => 100_000, now: () => 0 };
@@ -33,18 +33,36 @@ async function caught(p) {
   assert.fail("expected a throw");
 }
 
-test("ready: buys floor(usd / ask) at the best ask with FAK under <key>:bet", async () => {
+test("ready: one FAK under <key>:bet, capped at best ask + 2% and sized so it never spends past the budget", async () => {
   const steps = fake((name) => {
     if (name === "status.mjs") return ready;
     if (name === "markets.mjs") return market;
-    if (name === "place_bet.mjs") return { status: "done", data: { orderStatus: "filled", filledShares: 5, price: 0.53 } };
+    if (name === "place_bet.mjs") return { status: "done", data: { orderStatus: "filled", filledShares: 5, avgPrice: 0.53 } };
   });
   const out = await placeBet(OPTS, steps, plenty);
   assert.equal(out.status, "done");
   assert.deepEqual(out.data.filledShares, 5);
+  assert.equal(out.data.partial, false);
   assert.equal(out.data.costUsd, 2.65);
   const bet = steps.calls.find((c) => c[0] === "place_bet.mjs");
-  assert.deepEqual(bet.slice(1), ["--market", "50611", "--outcome", "YES", "--side", "buy", "--size", "5", "--price", "0.53", "--tif", "FAK", "--idempotency-key", "k1:bet"]);
+  assert.deepEqual(bet.slice(1), ["--market", "50611", "--outcome", "YES", "--side", "buy", "--size", "5", "--price", "0.5406", "--tif", "FAK", "--idempotency-key", "k1:bet"]);
+  assert.ok(5 * 0.5406 <= OPTS.usd);
+});
+
+test("a partial fill says so", async () => {
+  const steps = fake((name) => {
+    if (name === "status.mjs") return ready;
+    if (name === "markets.mjs") return market;
+    if (name === "place_bet.mjs") return { status: "done", data: { orderStatus: "filled", filledShares: 2, avgPrice: 0.53 } };
+  });
+  const out = await placeBet(OPTS, steps, plenty);
+  assert.equal(out.data.partial, true);
+  assert.equal(out.data.orderedShares, 5);
+});
+
+test("the limit never goes past --max-price", () => {
+  assert.equal(limitFor(0.53), 0.5406);
+  assert.equal(limitFor(0.53, 0.535), 0.535);
 });
 
 test("needs_deposit: one acp move under <key>:dep, sized by status, then it waits", async () => {

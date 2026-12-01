@@ -110,8 +110,15 @@ export function depositAmount(next, usd) {
   return Math.ceil(Math.max(amount, FIRST_DEPOSIT_MIN_USD) * 100) / 100;
 }
 
-export function sizeFor(usd, ask) {
-  return Math.floor(usd / ask + 1e-9);
+export const BUY_SLIPPAGE = 0.02;
+
+export function limitFor(ask, maxPrice = null) {
+  const raw = Number((ask * (1 + BUY_SLIPPAGE)).toPrecision(5));
+  return Math.min(raw, maxPrice ?? 0.999);
+}
+
+export function sizeFor(usd, price) {
+  return Math.floor(usd / price + 1e-9);
 }
 
 function fail(code, message, hint, data = null) {
@@ -166,23 +173,26 @@ export async function placeBet(opts, steps, { budgetLeft = () => budgetLeftMs(),
     const ask = Number(side?.bestAsk);
     if (!side || !Number.isFinite(ask) || ask <= 0 || ask >= 1) throw fail("NO_ASK", `No one is selling ${outcome} on market ${market} right now.`, "Tell the owner; nothing was bet.");
     if (maxPrice != null && ask > maxPrice) throw fail("ABOVE_MAX_PRICE", `The best ask ${ask} is above ${maxPrice}.`, "Tell the owner; nothing was bet.", { ask });
-    const size = sizeFor(usd, ask);
-    if (size * ask < ORDER_MIN_USD) throw fail("TOO_SMALL", `$${usd} buys ${size} shares at ${ask}, under the $2 minimum.`, "Raise the amount.", { ask, size });
+    const limit = limitFor(ask, maxPrice);
+    const size = sizeFor(usd, limit);
+    if (size * limit < ORDER_MIN_USD) throw fail("TOO_SMALL", `$${usd} buys ${size} shares at up to ${limit}, under the $2 minimum.`, "Raise the amount.", { ask, limit, size });
 
-    const bet = await steps.script("place_bet.mjs", ["--market", market, "--outcome", outcome, "--side", "buy", "--size", String(size), "--price", String(ask), "--tif", "FAK", "--idempotency-key", `${key}:bet`]);
+    const bet = await steps.script("place_bet.mjs", ["--market", market, "--outcome", outcome, "--side", "buy", "--size", String(size), "--price", String(limit), "--tif", "FAK", "--idempotency-key", `${key}:bet`]);
     if (bet.ok === true) {
       const filled = Number(bet.data.filledShares);
-      const price = Number(bet.data.price) || ask;
+      const price = Number(bet.data.avgPrice) || ask;
       return okEnvelope("done", {
         ...base,
         walletScope,
         orderStatus: bet.data.orderStatus ?? null,
+        partial: Number.isFinite(filled) && filled < size,
+        orderedShares: size,
         filledShares: Number.isFinite(filled) ? filled : null,
         price,
         costUsd: Number.isFinite(filled) ? Math.round(filled * price * 100) / 100 : null,
       });
     }
-    if (bet.code === "EXCHANGE_ERROR") throw fail("NOT_FILLED", `Nothing matched at ${ask}; nothing was bought.`, "To try again, run it with a NEW --idempotency-key.", { ask, size });
+    if (bet.code === "EXCHANGE_ERROR") throw fail("NOT_FILLED", `Nothing matched at up to ${limit}; nothing was bought.`, "To try again, run it with a NEW --idempotency-key.", { ask, limit, size });
     if (bet.code === "KEY_REUSED") {
       const acct = await steps.script("account.mjs", ["--days", "1"]);
       const row = (acct.ok === true ? acct.data.positions ?? [] : []).find((r) => String(r.marketId) === market && String(r.outcome).toUpperCase() === outcome);

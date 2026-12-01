@@ -2,6 +2,8 @@
 
 ## 2.4.0
 
+- `bet.mjs` caps its FAK buy at the best ask + 2% (never above `--max-price`) and sizes from that
+  cap, so a thin top level no longer fills a fraction of the bet; a short fill reports `partial`.
 - `SKILL.md` lists its template: `metadata.butler.templates: ["outcome-bet"]`. A butler that
   installs this skill from its GitHub link installs `templates/outcome-bet` with it, so the
   template no longer has to be in the hub's `templates.json`.

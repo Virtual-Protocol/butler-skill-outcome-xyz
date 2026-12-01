@@ -238,10 +238,13 @@ Arbitrum in about 5 minutes. A live duty with its own wallet signs with no card.
 `--market <id> --outcome YES|NO --usd <n> [--max-price <p>] --idempotency-key <key>`
 (key at most 100 chars). Runs status, one acp deposit (key `<key>:dep`), `setup_agent.mjs`
 (`<key>:key`), `ensure_spot.mjs`, `markets.mjs --id`, then one FAK buy of
-`floor(usd ÷ bestAsk)` shares at the best ask (`<key>:bet`). Re-running the same key never
-deposits or bets twice.
+`floor(usd ÷ limit)` shares, the limit being the best ask + 2% (never above `--max-price`), so a
+thin top level does not cut the bet short and the cost never passes `--usd` (`<key>:bet`).
+Re-running the same key never deposits or bets twice.
 
-- `done`: `orderStatus`, `filledShares`, `price`, `costUsd`, `walletScope`.
+- `done`: `orderStatus`, `filledShares`, `orderedShares`, `partial` (true when the book ran out
+  before the limit; tell the owner what filled), `price` (the average fill), `costUsd`,
+  `walletScope`.
 - `depositing` (`depositUsdc`), `pending_owner_signature` (a card), `in_progress`: run the
   same command again in 1-2 minutes.
 - `already_placed`: this key's bet already went; `heldShares` is what the account holds of

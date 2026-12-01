@@ -910,7 +910,7 @@ export function outcomeOrderWire({ assetId, side, price, size, tif = "GTC", cloi
 }
 
 export function orderStatusResult(status) {
-  if (status?.filled) return { orderId: String(status.filled.oid), orderStatus: "filled", filledShares: num(status.filled.totalSz) };
+  if (status?.filled) return { orderId: String(status.filled.oid), orderStatus: "filled", filledShares: num(status.filled.totalSz), avgPrice: num(status.filled.avgPx) };
   if (status?.resting) return { orderId: String(status.resting.oid), orderStatus: "resting", filledShares: null };
   return { orderId: null, orderStatus: typeof status === "string" ? status : "unknown", filledShares: null };
 }
