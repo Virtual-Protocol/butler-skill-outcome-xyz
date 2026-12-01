@@ -70,7 +70,7 @@
   "notes": {
     "main_wallet": "This duty is betting from your main wallet, not a wallet of its own",
     "deposited": {
-      "text": "Deposited ${amount} USDC to Hyperliquid",
+      "text": "Sent ${amount} USDC to Hyperliquid · a new account's first deposit loses about $1.2 to fees",
       "kind": "progress"
     },
     "filled": {

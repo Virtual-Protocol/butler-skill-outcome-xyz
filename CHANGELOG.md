@@ -2,6 +2,8 @@
 
 ## 2.4.0
 
+- A duty's first Hyperliquid deposit loses about $1.2 (Hyperliquid's first-deposit fee and the bridge):
+  the deposit note says so, and `references/duty.md` has the Butler tell the owner when it proposes the duty.
 - `bet.mjs` caps its FAK buy at the best ask + 2% (never above `--max-price`) and sizes from that
   cap, so a thin top level no longer fills a fraction of the bet; a short fill reports `partial`.
 - `SKILL.md` lists its template: `metadata.butler.templates: ["outcome-bet"]`. A butler that

@@ -14,7 +14,9 @@ say-so.
 **Default (acp available):** file the duty with its own new wallet (`"wallet": "new"`), its
 built-in funding card (`fundUsdc`, USDC on Base) and `"autoExecute": true`. That is one owner card. A duty wallet is
 new to Hyperliquid, so its first acp deposit loses about 1.2 USDC (bridge plus a likely
-first-send fee): size the card at least the bets + 1.5, never under 5.5. The duty's deposit step (SKILL.md step 2, `acp trade … --chain-out 1337`) runs
+first-send fee): size the card at least the bets + 1.5, never under 5.5, and tell the owner that cost
+in the same message you propose the duty ("about $1.2 of the first deposit goes to Hyperliquid and
+bridge fees, so about $4.3 of $5.5 arrives"). The duty's deposit step (SKILL.md step 2, `acp trade … --chain-out 1337`) runs
 in the duty's session, so it pulls the duty wallet's USDC from whatever chain holds it (Base
 here) into the duty wallet's own Hyperliquid account. No Arbitrum funding is needed.
 
