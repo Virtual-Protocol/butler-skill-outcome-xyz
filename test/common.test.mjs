@@ -986,6 +986,7 @@ test("deposit guidance points to acp's move into Hyperliquid first, sending at l
 
 test("orderStatusResult: filled size is a JSON number, never the exchange's string", () => {
   assert.deepEqual(orderStatusResult({ filled: { oid: 7, totalSz: "7.0", avgPx: "0.73" } }), {
+    avgPrice: 0.73,
     orderId: "7",
     orderStatus: "filled",
     filledShares: 7,

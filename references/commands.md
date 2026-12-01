@@ -110,6 +110,16 @@ size in shares). A market no longer live but settled returns
   `question` (readable, never `template:...`; `null` if unknown), `yesPayout` (what one YES
   share paid, `"1"`, `"0"`, or a fraction such as `"0.5"`).
 
+### portfolio.mjs
+
+`scripts/portfolio.mjs` composes the exports of `scripts/lib/portfolio.mjs`:
+`getPositions(wallet)`, `getOpenOrders(wallet)`, `getBalances(wallet)` and the pure
+`toPortfolio({wallet, positions, asOf})`. The full envelope (`portfolio/v1`):
+
+```json
+{"ok":true,"status":"done","data":{"wallet":"<the --address address>","asOf":"2026-11-25T10:00:00.000Z","currency":"USD","valueUsd":12.5,"availableUsd":null,"positions":[{"id":"#291020","market":"Bulgaria v Iceland","outcome":"YES","side":"Yes","size":25,"unit":"shares","entryPrice":0.45,"markPrice":0.5,"valueUsd":12.5,"pnlUsd":1.25,"details":[{"label":"Coin","value":"#291020"},{"label":"Pays if it wins (USD)","value":"25"}]}],"orders":null},"error":null}
+```
+
 ## Money-moving
 
 ### deposit.mjs (wallet signature: card on the main wallet)
@@ -222,6 +232,27 @@ Arbitrum in about 5 minutes. A live duty with its own wallet signs with no card.
   `WITHDRAW_ALREADY_SUBMITTED` (the nonce is already used: do not withdraw again),
   `WITHDRAW_UNKNOWN` (transport failure; may have gone through: `--resume`), `RESUME_NOT_FOUND`,
   `RESUME_MISMATCH`, `SIGN_TYPE_REFUSED` (signer refused the typed data), `DEV_CAP_EXCEEDED`.
+
+### bet.mjs (the one bet command: chat and duties)
+
+`--market <id> --outcome YES|NO --usd <n> [--max-price <p>] --idempotency-key <key>`
+(key at most 100 chars). Runs status, one acp deposit (key `<key>:dep`), `setup_agent.mjs`
+(`<key>:key`), `ensure_spot.mjs`, `markets.mjs --id`, then one FAK buy of
+`floor(usd ÷ limit)` shares, the limit being the best ask + 2% (never above `--max-price`), so a
+thin top level does not cut the bet short and the cost never passes `--usd` (`<key>:bet`).
+Re-running the same key never deposits or bets twice.
+
+- `done`: `orderStatus`, `filledShares`, `orderedShares`, `partial` (true when the book ran out
+  before the limit; tell the owner what filled), `price` (the average fill), `costUsd`,
+  `walletScope`.
+- `depositing` (`depositUsdc`), `pending_owner_signature` (a card), `in_progress`: run the
+  same command again in 1-2 minutes.
+- `already_placed`: this key's bet already went; `heldShares` is what the account holds of
+  this side now.
+- Errors: `NOT_FILLED` (nothing matched; retry with a new key), `NO_ASK`, `ABOVE_MAX_PRICE`
+  (`data.ask`), `TOO_SMALL`, `INSUFFICIENT_FUNDS`, `DEPOSIT_REFUSED`, `AGENT_EXPIRING`,
+  `ORDER_UNKNOWN` (read `account.mjs` first), and any code a step below returns.
+- `data.resume` is the exact command to run again.
 
 ### place_bet.mjs (trading key, no wallet signature)
 

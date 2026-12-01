@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.4.0
+
+- A duty's first Hyperliquid deposit loses about $1.2 (Hyperliquid's first-deposit fee and the bridge):
+  the deposit note says so, and `references/duty.md` has the Butler tell the owner when it proposes the duty.
+- `bet.mjs` caps its FAK buy at the best ask + 2% (never above `--max-price`) and sizes from that
+  cap, so a thin top level no longer fills a fraction of the bet; a short fill reports `partial`.
+- `SKILL.md` lists its template: `metadata.butler.templates: ["outcome-bet"]`. A butler that
+  installs this skill from its GitHub link installs `templates/outcome-bet` with it, so the
+  template no longer has to be in the hub's `templates.json`.
+- Positions and orders name template markets in words: `venue.mjs` reads `outcomeTemplates` beside
+  `outcomeMeta` and renders names like `template:priceTouch` (e.g. "BTC touches 55000 by Dec 1,
+  00:00 UTC (Yes)" instead of "Outcome market 44963 (Yes)").
+- One bet command, `scripts/bet.mjs`, for chat and duties alike: status, one acp deposit, trading
+  key, spot, the best ask, `floor(usd / ask)` shares, one FAK buy, under one idempotency key.
+  The `outcome-bet` template's code now only calls it; a duty's one extra step is its funding
+  card. A bet asked for now is placed from chat; the template is for a bet that is a duty.
+- A duty reads one market id picked in chat; it never scans markets at run time.
+- `templates/outcome-bet/recipe.json` carries no `version`: the template takes the skill's, so it is
+  `outcome-bet@2.4.0`.
+
 ## 2.3.2
 
 - Docs only: `references/duty.md` gains "Reading a bet's result": a placed order's top-level

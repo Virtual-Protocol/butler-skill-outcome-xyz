@@ -132,7 +132,7 @@ runScript(async () => {
         cloid,
       });
       const res = await placeOutcomeOrder({ agent, trap: pendingTrap(), main, wire, errorData: summary });
-      return okEnvelope("done", { ...summary, orderId: res.orderId, orderStatus: res.orderStatus, filledShares: res.filledShares });
+      return okEnvelope("done", { ...summary, orderId: res.orderId, orderStatus: res.orderStatus, filledShares: res.filledShares, avgPrice: res.avgPrice ?? null });
     } finally {
       hip4.destroy();
     }
