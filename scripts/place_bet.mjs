@@ -28,6 +28,7 @@ import {
   ensureAgent,
   pendingTrap,
   ceilCents,
+  rememberPlacedFrom,
   SkillError,
   SIGNER_FLAGS,
   idempotencyKeyFrom,
@@ -132,7 +133,11 @@ runScript(async () => {
         cloid,
       });
       const res = await placeOutcomeOrder({ agent, trap: pendingTrap(), main, wire, errorData: summary });
-      return okEnvelope("done", { ...summary, orderId: res.orderId, orderStatus: res.orderStatus, filledShares: res.filledShares, avgPrice: res.avgPrice ?? null });
+      if (res.orderStatus === "filled" || res.orderStatus === "resting" || Number(res.filledShares) > 0) {
+        const expiry = Number(market.expiry);
+        rememberPlacedFrom(main, coin, Number.isFinite(expiry) && expiry > 0 ? expiry : null);
+      }
+      return okEnvelope("done", { ...summary, wallet: main, orderId: res.orderId, orderStatus: res.orderStatus, filledShares: res.filledShares, avgPrice: res.avgPrice ?? null });
     } finally {
       hip4.destroy();
     }

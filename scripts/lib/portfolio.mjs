@@ -1,3 +1,4 @@
+import { buildNotices } from "./notices.mjs";
 import { SkillError, createHip4, readHlBalances, outcomeCatalog, round6, num } from "./common.mjs";
 
 export const MAX_POSITIONS = 50;
@@ -163,6 +164,20 @@ export async function readPortfolio(wallet, deps = {}) {
     const inner = { ...deps, hip4 };
     const positions = await getPositions(wallet, inner);
     if (positions.length === 0 && !(await hasOutcomeHistory(wallet, inner))) return { status: "not_used", data: null };
-    return { status: "done", data: toPortfolio({ wallet, positions, asOf: new Date().toISOString() }) };
+    const data = toPortfolio({ wallet, positions, asOf: new Date().toISOString() });
+    const parse = await loadParseSideCoin(inner);
+    const classifyOutcome = deps.classifyOutcome ?? (await import("@outcome.xyz/hip4")).classifyOutcome;
+    const { isOutcomeCoin } = outcomeCatalog([], parse);
+    const positionsRaw = await hip4.account.fetchPositions(wallet).catch(() => []);
+    const preview = deps.preview ?? process.env.BEVO_NOTICE_PREVIEW === "1";
+    const { notices, awakeUntil } = await buildNotices(wallet, hip4, {
+      parse,
+      isOutcomeCoin,
+      deps: { ...inner, classifyOutcome },
+      now: deps.now ?? Date.now(),
+      preview,
+      positionsRaw: positionsRaw.filter((p) => (num(p.shares) ?? 0) > 0),
+    });
+    return { status: "done", data, notices, awakeUntil };
   });
 }

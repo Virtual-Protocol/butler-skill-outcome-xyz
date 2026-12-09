@@ -22,6 +22,7 @@ import {
   budgetLeftMs,
   SkillError,
   SIGNER_FLAGS,
+  rememberPlacedFrom,
 } from "./lib/common.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -125,7 +126,7 @@ function fail(code, message, hint, data = null) {
   return new SkillError(code, message, { hint, data });
 }
 
-export async function placeBet(opts, steps, { budgetLeft = () => budgetLeftMs(), now = () => Date.now() } = {}) {
+export async function placeBet(opts, steps, { budgetLeft = () => budgetLeftMs(), now = () => Date.now(), remember = rememberPlacedFrom } = {}) {
   const { market, outcome, usd, maxPrice, key, noDeposit, resume } = opts;
   const base = { marketId: market, outcome, usd, resume };
   for (let i = 0; i < MAX_STEPS; i++) {
@@ -181,6 +182,7 @@ export async function placeBet(opts, steps, { budgetLeft = () => budgetLeftMs(),
     if (bet.ok === true) {
       const filled = Number(bet.data.filledShares);
       const price = Number(bet.data.avgPrice) || ask;
+      if (Number.isFinite(filled) && filled > 0) remember(bet.data.wallet, bet.data.coin, null);
       return okEnvelope("done", {
         ...base,
         walletScope,
