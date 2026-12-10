@@ -23,6 +23,7 @@ import {
   SIGNER_FLAGS,
   idempotencyKeyFrom,
   scriptDeadline,
+  PURPOSES,
 } from "./lib/common.mjs";
 
 runScript(async () => {
@@ -37,7 +38,7 @@ runScript(async () => {
     if (args.market && !/^\d+$/.test(args.market)) throw new SkillError("BAD_ARGS", "--market must be numeric");
     const signerMod = await loadSigner();
     const idempotencyKey = idempotencyKeyFrom(args, "cancel", { isDev: Boolean(signerMod.isDev) });
-    const signer = await signerMod.mainSigner({ idempotencyKey, deadline: scriptDeadline() });
+    const signer = await signerMod.mainSigner({ idempotencyKey, deadline: scriptDeadline(), purpose: PURPOSES.approveAgent });
     const main = signer.address;
 
     const hip4 = await createHip4();

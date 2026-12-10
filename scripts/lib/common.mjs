@@ -46,6 +46,12 @@ export const USDC_DECIMALS = 6;
 export const HL_BRIDGE2 = "0x2df1c51e09aecf9cacb7bc98cb1742757f163df7";
 /** Mainnet spot USDC token id ("name:tokenId") used by agentSendAsset. */
 export const HL_SPOT_USDC_TOKEN = "USDC:0x6d1e7cde53ba9467b783cb7c530ce054";
+export const PURPOSES = Object.freeze({
+  approveAgent: "Approve Butler's trading key for Outcome.xyz",
+  revokeAgent: "Remove Butler's trading key from Outcome.xyz",
+  deposit: "Move USDC to Outcome.xyz",
+  withdraw: "Withdraw USDC from Outcome.xyz",
+});
 export const HL_INFO_URL = "https://api.hyperliquid.xyz/info";
 export const DEFAULT_ARBITRUM_RPC = "https://arb1.arbitrum.io/rpc";
 /** Hyperliquid wants every user-signed EIP-712 action on Arbitrum's chain id. */

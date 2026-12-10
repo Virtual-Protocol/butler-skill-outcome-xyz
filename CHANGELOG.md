@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.4.1
+
+- Approval cards say what each signature is for: every wallet signature passes a plain purpose
+  ("Approve Butler's trading key for Outcome.xyz", "Remove Butler's trading key from Outcome.xyz",
+  "Move USDC to Outcome.xyz", "Withdraw USDC from Outcome.xyz").
+
 ## 2.4.0
 
 - A duty's first Hyperliquid deposit loses about $1.2 (Hyperliquid's first-deposit fee and the bridge):

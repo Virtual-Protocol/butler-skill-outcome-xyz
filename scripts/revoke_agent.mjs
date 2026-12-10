@@ -21,6 +21,7 @@ import {
   waitUntilGone,
   idempotencyKeyFrom,
   scriptDeadline,
+  PURPOSES,
   savePending,
   loadPending,
   clearPending,
@@ -35,7 +36,7 @@ runScript(async () => {
   const args = parseArgs(process.argv.slice(2), RESUME_FLAGS);
   const signerMod = await loadSigner();
   const key = idempotencyKeyFrom(args, SCRIPT, { isDev: Boolean(signerMod.isDev) });
-  const signer = await signerMod.mainSigner({ idempotencyKey: key, deadline: scriptDeadline() });
+  const signer = await signerMod.mainSigner({ idempotencyKey: key, deadline: scriptDeadline(), purpose: PURPOSES.revokeAgent });
   const main = signer.address;
   const { getAgentApprovalTypedData, submitAgentApproval, nextNonce } = await import("@outcome.xyz/hip4");
 

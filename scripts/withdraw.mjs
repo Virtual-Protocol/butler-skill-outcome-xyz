@@ -33,6 +33,7 @@ import {
   sleep,
   idempotencyKeyFrom,
   scriptDeadline,
+  PURPOSES,
   stepBudgetMs,
   savePending,
   loadPending,
@@ -61,7 +62,7 @@ runScript(async () => {
       resumeHint: `This withdrawal key already ran: re-check it with --resume ${key}. Never start another withdrawal with a new key until status shows this one did not happen.`,
     });
   }
-  const signer = await signerMod.mainSigner({ idempotencyKey: key, deadline: scriptDeadline() });
+  const signer = await signerMod.mainSigner({ idempotencyKey: key, deadline: scriptDeadline(), purpose: PURPOSES.withdraw });
   const main = signer.address;
 
   let rec;

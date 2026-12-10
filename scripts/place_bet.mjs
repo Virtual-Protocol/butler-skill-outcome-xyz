@@ -33,6 +33,7 @@ import {
   SIGNER_FLAGS,
   idempotencyKeyFrom,
   scriptDeadline,
+  PURPOSES,
 } from "./lib/common.mjs";
 
 const TIFS = new Set(["GTC", "ALO", "FAK"]);
@@ -66,7 +67,7 @@ runScript(async () => {
     const signerMod = await loadSigner();
     const idempotencyKey = idempotencyKeyFrom(args, "place_bet", { isDev: Boolean(signerMod.isDev) });
     const order = validateOrder({ size: args.size, price: args.price, side, isDev: Boolean(signerMod.isDev) });
-    const signer = await signerMod.mainSigner({ idempotencyKey, deadline: scriptDeadline() });
+    const signer = await signerMod.mainSigner({ idempotencyKey, deadline: scriptDeadline(), purpose: PURPOSES.approveAgent });
     const main = signer.address;
     const cloid = orderCloid("place_bet", idempotencyKey);
     await assertCloidFresh(main, cloid);

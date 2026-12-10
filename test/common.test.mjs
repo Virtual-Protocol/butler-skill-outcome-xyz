@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  PURPOSES,
   parseArgs,
   parseUsdAmount,
   okEnvelope,
@@ -68,7 +69,7 @@ import {
   orderStatusResult,
   num,
 } from "../scripts/lib/common.mjs";
-import { mkdtempSync, existsSync, writeFileSync } from "node:fs";
+import { mkdtempSync, existsSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
 
@@ -994,4 +995,15 @@ test("orderStatusResult: filled size is a JSON number, never the exchange's stri
   assert.equal(num(""), null);
   assert.equal(num(null), null);
   assert.equal(num("0.5"), 0.5);
+});
+
+test("approval-card purposes are short plain text without a URL", () => {
+  assert.equal(PURPOSES.approveAgent, "Approve Butler's trading key for Outcome.xyz");
+  assert.equal(PURPOSES.revokeAgent, "Remove Butler's trading key from Outcome.xyz");
+  for (const text of Object.values(PURPOSES)) {
+    assert.ok(text.length <= 60);
+    assert.doesNotMatch(text, /https?:|www\./);
+  }
+  const setup = readFileSync(new URL("../scripts/setup_agent.mjs", import.meta.url), "utf8");
+  assert.match(setup, /mainSigner\(.*purpose: PURPOSES\.approveAgent/);
 });
