@@ -1,7 +1,9 @@
 # Changelog
 
-## 2.4.1
+## 2.5.0
 
+- The owner is told when a bet settles: portfolio output carries a one-time notice per settled bet,
+  linked to the duty or chat that placed it (`placedFrom`, remembered at placement).
 - Approval cards say what each signature is for: every wallet signature passes a plain purpose
   ("Approve Butler's trading key for Outcome.xyz", "Remove Butler's trading key from Outcome.xyz",
   "Move USDC to Outcome.xyz", "Withdraw USDC from Outcome.xyz").
