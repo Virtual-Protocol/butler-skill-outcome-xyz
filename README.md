@@ -17,6 +17,7 @@ private vault (`references/credentials.md`).
 | `references/credentials.md` | The trading key: vault item, bootstrap order, renewal, revoke, recovery |
 | `references/deposit.md` | Moving USDC into Hyperliquid (acp's move first, `deposit.mjs` fallback) and out |
 | `references/duty.md` | Funding a duty wallet, wallet scope, ticks, the close sweep |
+| `references/steps.md` | Status routing, trading-key and retire detail, portfolio commands |
 | `references/failures.md` | What to do for every `error.code` |
 | `references/actions.md` | What each script signs, cards, revoke placeholder |
 | `scripts/*.mjs`, `scripts/lib/common.mjs`, `scripts/lib/closeout.mjs` | The only code that touches the venues; one JSON envelope per run |

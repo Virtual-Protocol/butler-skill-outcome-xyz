@@ -51,3 +51,8 @@ never sends again. Details: `hyperliquid-sdk.md`, `commands.md`.
 - acp's reverse move, `--chain-in 1337 --chain-out 8453`, lands USDC on Base in the same wallet.
   It can move only what Hyperliquid lets out (`withdrawable`); on a standard account run
   `ensure_perps.mjs` first.
+
+
+## First deposit
+
+A deposit credits about the amount - 0.2; the FIRST deposit into a wallet new to Hyperliquid likely loses about 1 more.

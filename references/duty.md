@@ -107,3 +107,7 @@ deposit → key → spot → orders → withdraw → retire.
 5. `revoke_agent.mjs`.
 
 Deleting the duty then returns the wallet's balance to the owner's main wallet.
+
+## Teardown rule
+
+`scripts/venue.mjs` (precheck / withdraw) runs when a duty wallet is closed: it cancels open orders and sells each bet within 10% of fair value (or $1 below it for the whole position) with a bounded limit order; any other bet is kept as `price_too_far` or `no_counterparty`. The cash stays in the Hyperliquid account for the Butler's own sweep.
