@@ -1,5 +1,6 @@
 import { buildNotices } from "./notices.mjs";
-import { SkillError, createHip4, readHlBalances, outcomeCatalog, round6, num } from "./common.mjs";
+import { toCloseOut } from "./closeout.mjs";
+import { AGENT_KEY_LABEL, loadSigner, okEnvelope, errorEnvelope, parseArgs, SkillError, createHip4, readHlBalances, outcomeCatalog, round6, num } from "./common.mjs";
 
 export const MAX_POSITIONS = 50;
 export const MAX_ORDERS = 50;
@@ -28,7 +29,7 @@ export function mapVenueError(err) {
   if ((status >= 500 && status < 600) || /\b5\d\d\b|HL_UNREACHABLE|fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|timed? ?out|network|socket/i.test(text)) {
     return new SkillError("VENUE_DOWN", "Hyperliquid could not be reached.", { hint: "Retry in a few minutes." });
   }
-  return new SkillError("UNEXPECTED", String(err?.message ?? err).slice(0, 200));
+  return new SkillError("UNEXPECTED", String(err?.message ?? err).slice(0, 200), { hint: "Unexpected failure. Retry in a few minutes; if it repeats, tell the owner." });
 }
 
 async function withHip4(deps, fn) {
@@ -158,9 +159,60 @@ export function toPortfolio({ wallet, positions, asOf }) {
   };
 }
 
+function memoized(hip4) {
+  const cache = new Map();
+  const once = (name, fn) => (...args) => {
+    const key = `${name}:${JSON.stringify(args)}`;
+    if (!cache.has(key)) cache.set(key, fn(...args));
+    return cache.get(key);
+  };
+  return {
+    account: {
+      fetchPositions: once("positions", (...a) => hip4.account.fetchPositions(...a)),
+      fetchOpenOrders: once("orders", (...a) => hip4.account.fetchOpenOrders(...a)),
+    },
+    events: { fetchMarkets: once("markets", (...a) => hip4.events.fetchMarkets(...a)) },
+    client: hip4.client,
+    destroy: () => hip4.destroy?.(),
+  };
+}
+
+export function closeOutState({ positionsRaw, ordersRaw, markets, parse }) {
+  const { isOutcomeCoin, describe } = outcomeCatalog(markets, parse);
+  const expiry = new Map();
+  for (const m of Array.isArray(markets) ? markets : []) {
+    const ms = Number(m.expiry);
+    if (Number.isFinite(ms) && ms > 0) expiry.set(String(m.outcomeId), new Date(ms).toISOString().replace("Z", "+00:00"));
+  }
+  const nameOf = (coin, p = {}) => {
+    const meta = describe(coin);
+    const market = p.parsedMarketQuestion || p.marketQuestion || meta.market || coin;
+    const side = p.parsedOutcomeName || p.outcomeName || meta.side || meta.outcome || "";
+    return `${market} (${side})`.slice(0, 120);
+  };
+  const balances = positionsRaw
+    .map((p) => {
+      const coin = `#${String(p.outcome).slice(1)}`;
+      const total = num(p.shares) ?? 0;
+      const mark = num(p.currentPrice);
+      return { coin, total, free: total, mid: mark !== null && mark > 0 ? mark : null, title: nameOf(coin, p), expiresAt: expiry.get(describe(coin).marketId) ?? null };
+    })
+    .filter((b) => b.total > 0);
+  const orders = ordersRaw
+    .filter((o) => isOutcomeCoin(o.coin))
+    .map((o) => {
+      const price = num(o.limitPx);
+      const size = num(o.sz) ?? 0;
+      const buy = o.side === "B";
+      return { oid: Number(o.oid), coin: o.coin, title: `${buy ? "Buy" : "Sell"} ${size} ${nameOf(o.coin)}`.slice(0, 120), reservedUsd: buy && price !== null ? round6(price * size) : null };
+    });
+  return { balances, orders };
+}
+
 export async function readPortfolio(wallet, deps = {}) {
   assertWallet(wallet);
-  return withHip4(deps, async (hip4) => {
+  return withHip4(deps, async (rawHip4) => {
+    const hip4 = memoized(rawHip4);
     const inner = { ...deps, hip4 };
     const positions = await getPositions(wallet, inner);
     if (positions.length === 0 && !(await hasOutcomeHistory(wallet, inner))) return { status: "not_used", data: null };
@@ -168,7 +220,7 @@ export async function readPortfolio(wallet, deps = {}) {
     const parse = await loadParseSideCoin(inner);
     const classifyOutcome = deps.classifyOutcome ?? (await import("@outcome.xyz/hip4")).classifyOutcome;
     const { isOutcomeCoin } = outcomeCatalog([], parse);
-    const positionsRaw = await hip4.account.fetchPositions(wallet).catch(() => []);
+    const positionsRaw = (await hip4.account.fetchPositions(wallet).catch(() => [])).filter((p) => (num(p.shares) ?? 0) > 0);
     const preview = deps.preview ?? process.env.BEVO_NOTICE_PREVIEW === "1";
     const { notices, awakeUntil } = await buildNotices(wallet, hip4, {
       parse,
@@ -176,8 +228,75 @@ export async function readPortfolio(wallet, deps = {}) {
       deps: { ...inner, classifyOutcome },
       now: deps.now ?? Date.now(),
       preview,
-      positionsRaw: positionsRaw.filter((p) => (num(p.shares) ?? 0) > 0),
+      positionsRaw,
     });
-    return { status: "done", data, notices, awakeUntil };
+    const entries = new Map();
+    for (const p of positionsRaw) {
+      const avg = num(p.avgCost);
+      if (avg !== null && avg > 0) entries.set(`#${String(p.outcome).slice(1)}`, avg);
+    }
+    let closeOut = null;
+    try {
+      const [ordersRaw, markets] = await Promise.all([hip4.account.fetchOpenOrders(wallet), hip4.events.fetchMarkets()]);
+      const state = closeOutState({ positionsRaw, ordersRaw, markets, parse });
+      closeOut = await (deps.readCloseOut ?? toCloseOut)(state, { ...(deps.info ? { info: deps.info } : {}), entries });
+    } catch (err) {
+      console.error(`[outcome-xyz] closeOut unavailable: ${err?.code ?? ""} ${err?.message ?? err}`);
+    }
+    return { status: "done", data, notices, awakeUntil, closeOut };
   });
+}
+
+export async function knownAccountFor(wallet, deps = {}) {
+  try {
+    const signerMod = deps.signerMod ?? (await loadSigner());
+    if (typeof signerMod?.getSecret !== "function" || typeof signerMod?.venueCredentialName !== "function") return false;
+    const name = signerMod.venueCredentialName(AGENT_KEY_LABEL, wallet);
+    if (!name) return false;
+    const { status } = await signerMod.getSecret(name);
+    return status === "ok";
+  } catch {
+    return false;
+  }
+}
+
+const SUBCOMMANDS = new Set(["positions", "orders", "balances"]);
+const BAD_ARGS_HINT = "Pass --address <0x wallet address>, optionally after positions, orders or balances.";
+
+export async function portfolioEnvelope(argv, deps = {}) {
+  try {
+    return await portfolioBody([...argv], deps);
+  } catch (err) {
+    if (err instanceof SkillError && err.code === "BAD_ARGS" && !err.hint) err.hint = BAD_ARGS_HINT;
+    throw err;
+  }
+}
+
+async function portfolioBody(argv, deps) {
+  const sub = argv[0] && !argv[0].startsWith("-") ? argv.shift() : null;
+  if (sub && !SUBCOMMANDS.has(sub)) throw new SkillError("BAD_ARGS", `unknown subcommand ${sub}`);
+  const args = parseArgs(argv, { walletid: { type: "string" }, wallet: { type: "string" }, address: { type: "string" } });
+  const wallet = assertWallet(readAddress(args));
+  try {
+    if (sub === "positions") return okEnvelope("done", { wallet, asOf: new Date().toISOString(), positions: await getPositions(wallet, deps) });
+    if (sub === "orders") {
+      return okEnvelope("done", { wallet, asOf: new Date().toISOString(), note: "Outcome open orders only", orders: await getOpenOrders(wallet, deps) });
+    }
+    if (sub === "balances") {
+      return okEnvelope("done", { wallet, asOf: new Date().toISOString(), note: "Hyperliquid spot USDC, not part of the Outcome portfolio value", balances: await getBalances(wallet, deps) });
+    }
+    const { status, data, notices, awakeUntil, closeOut } = await readPortfolio(wallet, deps);
+    const envelope = okEnvelope(status, data);
+    if (status === "done") {
+      Object.assign(envelope, { notices, awakeUntil });
+      if (closeOut) envelope.closeOut = closeOut;
+    }
+    return envelope;
+  } catch (err) {
+    const e = mapVenueError(err);
+    if (e.code === "BAD_ARGS") throw e;
+    const envelope = errorEnvelope(e.code, e.message, { hint: e.hint });
+    if (!sub && (await knownAccountFor(wallet, deps))) envelope.knownAccount = true;
+    return envelope;
+  }
 }

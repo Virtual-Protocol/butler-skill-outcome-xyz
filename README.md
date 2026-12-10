@@ -17,9 +17,10 @@ private vault (`references/credentials.md`).
 | `references/credentials.md` | The trading key: vault item, bootstrap order, renewal, revoke, recovery |
 | `references/deposit.md` | Moving USDC into Hyperliquid (acp's move first, `deposit.mjs` fallback) and out |
 | `references/duty.md` | Funding a duty wallet, wallet scope, ticks, the close sweep |
+| `references/steps.md` | Status routing, trading-key and retire detail, portfolio commands |
 | `references/failures.md` | What to do for every `error.code` |
 | `references/actions.md` | What each script signs, cards, revoke placeholder |
-| `scripts/*.mjs`, `scripts/lib/common.mjs` | The only code that touches the venues; one JSON envelope per run |
+| `scripts/*.mjs`, `scripts/lib/common.mjs`, `scripts/lib/closeout.mjs` | The only code that touches the venues; one JSON envelope per run |
 | `package.json`, `package-lock.json` | Pinned `@outcome.xyz/hip4` 1.3.0, `@nktkas/hyperliquid` 0.33.3, `viem`; at the skill root, never under `scripts/` |
 | `dev/` | Local signer for mainnet tests from a Mac (`dev/README.md`); not published |
 
@@ -43,6 +44,17 @@ are never notices: they are the chat reply or need nothing from the owner.
 `BEVO_NOTICE_PREVIEW=1` the recent real settlements are told again under `preview:` keys. A notice carries
 `placedFrom` (the duty or chat that placed the bet) when `bet.mjs` / `place_bet.mjs` recorded it under
 `$BEVO_SKILL_DATA_DIR/outcome-xyz/placed-from/`.
+
+## Money in transit
+
+Outcome lives inside the wallet's Hyperliquid account, so the skill itself leaves nothing in transit:
+a bet buy or sell settles in the same call, and orders only reserve cash inside that account. The
+skill reports `inTransitUsd: 0` and `freeUsd: 0`; the cash and any Arbitrum deposit or withdrawal in
+flight belong to the Hyperliquid read in bevo-server. Deposits made with `deposit.mjs` take about a
+minute to credit and are tracked by that script's own `deposit_pending` status, not by `portfolio` or
+`venue`. A market that has ended pays out at settlement; the shares stay in `closeOut.positions` with
+their `expiresAt` until Hyperliquid credits the payout, and `portfolio.mjs` shows the settlement as a
+notice.
 
 ## Publishing notes
 
