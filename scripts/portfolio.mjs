@@ -8,7 +8,7 @@
 //   The Butler also passes --walletid <walletId>; --wallet 0x... (deprecated) still reads that address.
 
 import { runScript, okEnvelope, errorEnvelope, parseArgs, SkillError } from "./lib/common.mjs";
-import { assertWallet, readAddress, getBalances, getOpenOrders, getPositions, mapVenueError, readPortfolio } from "./lib/portfolio.mjs";
+import { assertWallet, readAddress, getBalances, getOpenOrders, getPositions, mapVenueError, readPortfolio, knownAccountFor } from "./lib/portfolio.mjs";
 
 const SUBCOMMANDS = new Set(["positions", "orders", "balances"]);
 
@@ -26,14 +26,19 @@ await runScript(async () => {
     if (sub === "balances") {
       return okEnvelope("done", { wallet, asOf: new Date().toISOString(), note: "Hyperliquid spot USDC, not part of the Outcome portfolio value", balances: await getBalances(wallet) });
     }
-    const { status, data, notices, awakeUntil } = await readPortfolio(wallet);
+    const { status, data, notices, awakeUntil, closeOut } = await readPortfolio(wallet);
     const envelope = okEnvelope(status, data);
-    if (status === "done") Object.assign(envelope, { notices, awakeUntil });
+    if (status === "done") {
+      Object.assign(envelope, { notices, awakeUntil });
+      if (closeOut) envelope.closeOut = closeOut;
+    }
     return envelope;
   } catch (err) {
     const e = mapVenueError(err);
     if (e.code === "BAD_ARGS") throw e;
-    return errorEnvelope(e.code, e.message, { hint: e.hint });
+    const envelope = errorEnvelope(e.code, e.message, { hint: e.hint });
+    if (!sub && (await knownAccountFor(wallet))) envelope.knownAccount = true;
+    return envelope;
   }
 });
 process.exitCode = 0;

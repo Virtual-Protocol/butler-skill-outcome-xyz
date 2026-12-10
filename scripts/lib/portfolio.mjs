@@ -1,5 +1,6 @@
 import { buildNotices } from "./notices.mjs";
-import { SkillError, createHip4, readHlBalances, outcomeCatalog, round6, num } from "./common.mjs";
+import { readCloseOut } from "./closeout.mjs";
+import { AGENT_KEY_LABEL, loadSigner, SkillError, createHip4, readHlBalances, outcomeCatalog, round6, num } from "./common.mjs";
 
 export const MAX_POSITIONS = 50;
 export const MAX_ORDERS = 50;
@@ -178,6 +179,29 @@ export async function readPortfolio(wallet, deps = {}) {
       preview,
       positionsRaw: positionsRaw.filter((p) => (num(p.shares) ?? 0) > 0),
     });
-    return { status: "done", data, notices, awakeUntil };
+    const entries = new Map();
+    for (const p of positionsRaw) {
+      const avg = num(p.avgCost);
+      if (avg !== null && avg > 0) entries.set(`#${String(p.outcome).slice(1)}`, avg);
+    }
+    let closeOut = null;
+    try {
+      closeOut = await (deps.readCloseOut ?? readCloseOut)(wallet, { ...(deps.info ? { info: deps.info } : {}), entries });
+    } catch (err) {
+      console.error(`[outcome-xyz] closeOut unavailable: ${err?.code ?? ""} ${err?.message ?? err}`);
+    }
+    return { status: "done", data, notices, awakeUntil, closeOut };
   });
+}
+
+export async function knownAccountFor(wallet, deps = {}) {
+  try {
+    const signerMod = deps.signerMod ?? (await loadSigner());
+    if (typeof signerMod?.getSecret !== "function" || typeof signerMod?.venueCredentialName !== "function") return false;
+    const name = signerMod.venueCredentialName(AGENT_KEY_LABEL, wallet);
+    if (!name) return false;
+    return (await signerMod.getSecret(name))?.status === "ok";
+  } catch {
+    return false;
+  }
 }

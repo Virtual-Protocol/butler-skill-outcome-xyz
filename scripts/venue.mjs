@@ -5,13 +5,13 @@
 //       read-only, by --address; no signer, no installed package
 //   node venue.mjs withdraw --walletid <id> --address <0x...> (--all|--cash) [--json]
 //       AGENT-SIGNED, only as the wallet the Butler pinned; --cash cancels open Outcome orders,
-//       --all also sells every Outcome bet with one IOC at best bid x (1 - SELL_SLIPPAGE).
+//       --all also sells each Outcome bet that is within the close rule, with one bounded FAK order.
 //       Never transfers: the cash stays in the Hyperliquid account.
 
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { VENUE_ID, closeOutToPrecheck, markUsd, quoteBalance, readCloseOut, readOutcomeState } from "./lib/closeout.mjs";
 import {
-  MIN_ORDER_NOTIONAL,
   num,
   SkillError,
   classifyAgentHealth,
@@ -29,15 +29,11 @@ import {
   toJson,
 } from "./lib/common.mjs";
 
-export const VENUE_ID = "outcomexyz";
-export const SELL_SLIPPAGE = 0.05;
+export { VENUE_ID, MAX_HELD, titleBook, readOutcomeState, markUsd } from "./lib/closeout.mjs";
 export const RUN_WINDOW_MS = 600_000;
-export const MAX_HELD = 200;
 
 const EVM_RE = /^0x[0-9a-fA-F]{40}$/;
 const SOLANA_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-const BET_COIN_RE = /^#\d{2,}$/;
-const BALANCE_COIN_RE = /^\+\d{2,}$/;
 const ARG_SPEC = {
   walletid: { type: "string" },
   address: { type: "string" },
@@ -66,92 +62,6 @@ export function addressKind(address) {
   return null;
 }
 
-function cleanName(name) {
-  const s = String(name ?? "").trim();
-  if (!s || s.startsWith("template:") || s.includes("{")) return null;
-  return s;
-}
-
-const STAMP_RE = /^(\d{4})(\d{2})(\d{2})(?:-(\d{2})(\d{2}))?$/;
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-function stampText(hint, raw) {
-  const value = String(raw).trim();
-  const m = (hint === "dateTime" || hint === "date") && STAMP_RE.exec(value);
-  if (!m) return value;
-  const month = MONTHS[Number(m[2]) - 1];
-  if (!month) return value;
-  const day = Number(m[3]);
-  if (hint === "date") return `${month} ${day}, ${m[1]}`;
-  return `${month} ${day}, ${m[4] ?? "00"}:${m[5] ?? "00"} UTC`;
-}
-
-function descriptionValues(description) {
-  const values = {};
-  for (const raw of String(description ?? "").split("|")) {
-    const cut = raw.indexOf("metadata=");
-    const part = cut < 0 ? raw : raw.slice(0, cut).trimEnd();
-    const at = part.indexOf(":");
-    if (at > 0) values[part.slice(0, at)] = part.slice(at + 1);
-  }
-  return values;
-}
-
-function fillTemplate(text, values, hints) {
-  let missing = false;
-  const out = String(text).replace(/\{(\w+)\}/g, (_, key) => {
-    if (values[key] === undefined) {
-      missing = true;
-      return "";
-    }
-    return stampText(hints.get(key), values[key]);
-  });
-  return missing ? null : cleanName(out);
-}
-
-function readableNames(outcome, templatesById) {
-  const name = String(outcome?.name ?? "");
-  const template = name.startsWith("template:") ? templatesById.get(name.slice("template:".length)) : null;
-  const values = descriptionValues(outcome?.description);
-  const hints = new Map(Array.isArray(template?.keywords) ? template.keywords : []);
-  const side = (spec) => {
-    const raw = String(spec?.name ?? "");
-    if (!raw.startsWith("template:")) return cleanName(raw);
-    return fillTemplate(raw.slice("template:".length), values, hints);
-  };
-  return {
-    name: cleanName(name) ?? (template ? fillTemplate(template.name, values, hints) : null),
-    sides: (outcome?.sideSpecs ?? []).map(side),
-  };
-}
-
-export function titleBook(meta, templates = null) {
-  const templatesById = new Map((Array.isArray(templates) ? templates : []).map((t) => [t?.id, t]));
-  const byOutcome = new Map();
-  for (const o of Array.isArray(meta?.outcomes) ? meta.outcomes : []) {
-    byOutcome.set(Number(o.outcome), readableNames(o, templatesById));
-  }
-  return (coin) => {
-    const digits = coin.slice(1);
-    const outcomeId = Number(digits.slice(0, -1));
-    const sideIndex = Number(digits.slice(-1));
-    const entry = byOutcome.get(outcomeId);
-    const market = entry?.name ?? `Outcome market ${outcomeId}`;
-    const side = entry?.sides?.[sideIndex] ?? (sideIndex === 0 ? "Yes" : "No");
-    return `${market} (${side})`.slice(0, 120);
-  };
-}
-
-export function betCoin(balanceCoin) {
-  return `#${balanceCoin.slice(1)}`;
-}
-
-export function sellPrice(bestBid) {
-  const raw = Number(bestBid) * (1 - SELL_SLIPPAGE);
-  if (!(raw > 0)) return 0;
-  return Math.floor(raw * 1e5 + 1e-7) / 1e5;
-}
-
 export function sellCloid(walletId, coin, runKey) {
   return orderCloid("venue", `${walletId}|${coin}|${runKey}`);
 }
@@ -160,87 +70,12 @@ export function runKeyFor(size, now = Date.now()) {
   return `${size}|${Math.floor(now / RUN_WINDOW_MS)}`;
 }
 
-export async function readOutcomeState(address, { info = hlInfo } = {}) {
-  const [spot, orders, mids] = await Promise.all([
-    info({ type: "spotClearinghouseState", user: address }),
-    info({ type: "openOrders", user: address }),
-    info({ type: "allMids" }),
-  ]);
-  const [meta, templates] = await Promise.all([
-    info({ type: "outcomeMeta" }).catch(() => null),
-    info({ type: "outcomeTemplates" }).catch(() => null),
-  ]);
-  const title = titleBook(meta, templates);
-  const balances = (spot?.balances ?? [])
-    .filter((b) => BALANCE_COIN_RE.test(String(b?.coin ?? "")))
-    .map((b) => {
-      const coin = betCoin(b.coin);
-      const total = num(b.total) ?? 0;
-      const hold = num(b.hold) ?? 0;
-      return { coin, total, free: Math.max(0, total - hold), mid: num(mids?.[coin]), title: title(coin) };
-    })
-    .filter((b) => b.total > 0);
-  const open = (Array.isArray(orders) ? orders : [])
-    .filter((o) => BET_COIN_RE.test(String(o?.coin ?? "")))
-    .map((o) => {
-      const price = num(o.limitPx);
-      const size = num(o.sz) ?? 0;
-      const buy = o.side === "B";
-      return {
-        oid: Number(o.oid),
-        coin: o.coin,
-        title: `${buy ? "Buy" : "Sell"} ${size} ${title(o.coin)}`.slice(0, 120),
-        reservedUsd: buy && price !== null ? round6(price * size) : null,
-      };
-    });
-  return { balances, orders: open };
-}
-
-export function markUsd(b) {
-  return b.mid !== null && b.mid > 0 ? round6(b.total * b.mid) : null;
-}
-
-async function bestBid(coin, info) {
-  const book = await info({ type: "l2Book", coin });
-  return num(book?.levels?.[0]?.[0]?.px);
-}
-
-export async function sellQuote(b, info) {
-  const size = Math.floor(b.free);
-  if (size <= 0) return { sellable: false, reason: "below_minimum", size, price: 0, notional: 0 };
-  let bid;
-  try {
-    bid = await bestBid(b.coin, info);
-  } catch {
-    bid = null;
-  }
-  const price = bid !== null ? sellPrice(bid) : 0;
-  if (!(price > 0)) return { sellable: false, reason: "not_closable", size, price: 0, notional: 0 };
-  const notional = round6(size * price);
-  if (notional < MIN_ORDER_NOTIONAL) return { sellable: false, reason: "below_minimum", size, price, notional };
-  return { sellable: true, reason: null, size, price, notional };
-}
-
-export async function toPrecheck(state, { info = hlInfo } = {}) {
-  const out = emptyPrecheck();
-  for (const b of state.balances) {
-    const { sellable } = await sellQuote(b, info);
-    const key = `spot:${b.coin}`;
-    const valueUsd = markUsd(b);
-    if (sellable) out.positions.push({ key, title: b.title, valueUsd, closable: true });
-    else out.held.push({ key, title: b.title, valueUsd });
-  }
-  out.held = out.held.slice(0, MAX_HELD);
-  out.orders = state.orders.map((o) => ({ key: `oid:${o.oid}`, title: o.title, reservedUsd: o.reservedUsd }));
-  return out;
-}
-
 export async function precheck({ address }, deps = {}) {
   const kind = addressKind(address);
   if (kind === "solana") return emptyPrecheck();
   if (kind !== "evm") return unreadablePrecheck("--address must be a 0x or Solana address");
   try {
-    return await toPrecheck(await readOutcomeState(address, deps), deps);
+    return closeOutToPrecheck(await readCloseOut(address, deps));
   } catch (err) {
     return unreadablePrecheck(`Hyperliquid read failed: ${err?.message ?? err}`);
   }
@@ -300,9 +135,11 @@ async function sellAll({ balances, agent, trap, exchange, address, walletId, inf
   for (const b of balances) {
     const key = `spot:${b.coin}`;
     const markValue = markUsd(b) ?? 0;
-    const { sellable, reason, size, price, notional } = await sellQuote(b, info);
-    if (!sellable) {
-      kept.push({ key, title: b.title, valueUsd: markValue || notional, reason });
+    const q = await quoteBalance(b, info, { useFree: true });
+    const { size } = q;
+    const price = q.limitPrice;
+    if (!q.closable) {
+      kept.push({ key, title: b.title, valueUsd: markValue || round6(size * (q.closePrice ?? 0)), reason: q.reason });
       continue;
     }
     const wire = outcomeOrderWire({
@@ -320,8 +157,8 @@ async function sellAll({ balances, agent, trap, exchange, address, walletId, inf
     } catch (err) {
       console.error(`[outcome-xyz] venue sell ${b.coin} failed: ${err?.code ?? ""} ${err?.message ?? err}`);
     }
-    if (filled > 0) moved.push({ key, title: b.title, valueUsd: round6(filled * price), txHash: null });
-    if (filled < size) kept.push({ key, title: b.title, valueUsd: round6((size - filled) * (b.mid ?? price)), reason: "close_failed" });
+    if (filled > 0) moved.push({ key, title: b.title, valueUsd: round6(filled * q.closePrice), txHash: null });
+    if (filled < size) kept.push({ key, title: b.title, valueUsd: round6((size - filled) * (b.mid ?? q.closePrice)), reason: "close_failed" });
   }
   return { moved, kept };
 }

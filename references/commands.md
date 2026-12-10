@@ -120,6 +120,10 @@ size in shares). A market no longer live but settled returns
 {"ok":true,"status":"done","data":{"wallet":"<the --address address>","asOf":"2026-11-25T10:00:00.000Z","currency":"USD","valueUsd":12.5,"availableUsd":null,"positions":[{"id":"#291020","market":"Bulgaria v Iceland","outcome":"YES","side":"Yes","size":25,"unit":"shares","entryPrice":0.45,"markPrice":0.5,"valueUsd":12.5,"pnlUsd":1.25,"details":[{"label":"Coin","value":"#291020"},{"label":"Pays if it wins (USD)","value":"25"}]}],"orders":null},"error":null}
 ```
 
+`done` also carries top-level `closeOut` (built by `scripts/lib/closeout.mjs`, the one function `venue.mjs precheck` wraps):
+`{freeUsd:0, inTransitUsd:0, positions:[{key,title,valueUsd,size,fairPrice,fairSource:"mid"|null,closePrice,entryPrice,expiresAt,closable}], orders:[{key,title,reservedUsd}], held:[{key,title,valueUsd}], holdUntil:null}`.
+`fairPrice` is the mid of the best bid and ask, null (and `closable: false`) when a side is empty; `closePrice` is the best bid. An error envelope carries `knownAccount: true` when the vault holds the wallet's trading key.
+
 ## Money-moving
 
 ### deposit.mjs (wallet signature: card on the main wallet)

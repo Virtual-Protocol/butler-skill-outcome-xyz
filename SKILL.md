@@ -193,6 +193,8 @@ never held, traded or ordered an outcome. A wallet whose bets all settled is `do
 When your owner asks "my positions on Outcome": run `portfolio.mjs positions --address <their
 wallet>` and quote this turn's output; for orders or cash run `orders` or `balances`.
 
+`done` also carries a top-level `closeOut` and errors may carry `knownAccount` (`references/commands.md` § portfolio.mjs); `venue.mjs precheck` prints the same numbers.
+
 ### Duty usage
 
 A bet that is a duty (later, on a condition, unattended): pick the market in chat, then file
@@ -200,7 +202,7 @@ the `outcome-bet` template (`duty_create {recipe, params}`, no code; it calls `b
 `OUTCOME_SCRIPTS` = what `echo ${BEVO_SKILLS_DIR:-$HOME/skills}/outcome-xyz/scripts` prints,
 its own new wallet and `"autoExecute": true`. Its one extra step is the funding card into the
 duty wallet (`references/duty.md`). Close sweep BEFORE delete: `references/duty.md`.
-Teardown (when a duty wallet is closed): sells every Outcome bet at market and cancels open Outcome orders. The cash stays in the Hyperliquid account for the Butler's own sweep. Run via `scripts/venue.mjs` (precheck / withdraw).
+Teardown (when a duty wallet is closed): cancels open orders and sells each bet within 10% of fair value (or $1 for the whole position) with a bounded limit order; others are kept as `price_too_far` or `no_counterparty`. The cash stays in the Hyperliquid account for the Butler's own sweep. Run via `scripts/venue.mjs` (precheck / withdraw).
 
 ## Idempotency and retries
 

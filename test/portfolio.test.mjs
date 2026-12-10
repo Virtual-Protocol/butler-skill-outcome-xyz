@@ -5,7 +5,8 @@ import { SkillError, placedFrom, rememberPlacedFrom, placedFromOf } from "../scr
 import { readFileSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { precheck as precheckVenue, withdraw as withdrawVenue, runVenue, sellPrice, sellCloid, runKeyFor, titleBook } from "../scripts/venue.mjs";
+import { precheck as precheckVenue, withdraw as withdrawVenue, runVenue, sellCloid, runKeyFor, titleBook } from "../scripts/venue.mjs";
+import { closeQuote, toCloseOut } from "../scripts/lib/closeout.mjs";
 import { getPositions, getOpenOrders, getBalances, toPortfolio, readPortfolio, mapVenueError, readAddress } from "../scripts/lib/portfolio.mjs";
 
 const WALLET = "0x1111111111111111111111111111111111111111";
@@ -68,7 +69,7 @@ function fakeHip4({ positions = [], orders = [], fills = [], markets = MARKETS, 
   };
 }
 
-const deps = (hip4, extra = {}) => ({ hip4, parseSideCoin, readHistoricalOrders: async () => [], preview: false, ...extra });
+const deps = (hip4, extra = {}) => ({ hip4, parseSideCoin, readHistoricalOrders: async () => [], readCloseOut: async () => null, preview: false, ...extra });
 
 function assertCaps(p) {
   assert.equal(p.currency, "USD");
@@ -242,7 +243,13 @@ function fakeVenueInfo({ balances = [], orders = [], mids = BET_PRICE, books = {
       case "outcomeMeta":
         return { outcomes: [{ outcome: 29102, name: "Bulgaria v Iceland", sideSpecs: [{ name: "Yes" }, { name: "No" }] }] };
       case "l2Book":
-        return { levels: [books[body.coin] ? [{ px: books[body.coin], sz: "1000", n: 1 }] : [], []] };
+      {
+        const b = books[body.coin];
+        if (!b) return { levels: [[], []] };
+        const book = typeof b === "string" ? { bid: b, ask: String(Number(b) + 0.02) } : b;
+        const side = (px) => (px ? [{ px, sz: "1000", n: 1 }] : []);
+        return { levels: [side(book.bid), side(book.ask)] };
+      }
       case "orderStatus":
         return { status: "unknownOid" };
       case "extraAgents":
@@ -338,15 +345,16 @@ test("venue precheck reports only # bets and their orders, with freeUsd 0", asyn
   assert.equal(out.readable, true);
   assert.equal(out.freeUsd, 0);
   assert.equal(out.inTransitUsd, 0);
-  assert.deepEqual(out.positions, [{ key: "spot:#291020", title: "Bulgaria v Iceland (Yes)", valueUsd: 12.5, closable: true }]);
-  assert.deepEqual(out.orders, [{ key: "oid:77", title: "Buy 10 Bulgaria v Iceland (No)", reservedUsd: 4 }]);
-  assert.deepEqual(out.held, [
-    { key: "spot:#300010", title: "Outcome market 30001 (Yes)", valueUsd: 1 },
-    { key: "spot:#999990", title: "Outcome market 99999 (Yes)", valueUsd: null },
+  assert.deepEqual(out.positions, [
+    { key: "spot:#291020", title: "Bulgaria v Iceland (Yes)", valueUsd: 12.5, closable: true },
+    { key: "spot:#300010", title: "Outcome market 30001 (Yes)", valueUsd: 1, closable: false },
+    { key: "spot:#999990", title: "Outcome market 99999 (Yes)", valueUsd: null, closable: false },
   ]);
+  assert.deepEqual(out.orders, [{ key: "oid:77", title: "Buy 10 Bulgaria v Iceland (No)", reservedUsd: 4 }]);
+  assert.deepEqual(out.held, []);
 });
 
-test("venue precheck holds a bet worth $2 at mid that sells under $2, or has no bid", async () => {
+test("venue precheck holds a dust bet, and keeps a bet with no book as an open position", async () => {
   const venue = fakeVenueInfo({
     balances: [
       { coin: "+291020", total: "10", hold: "0" },
@@ -357,18 +365,18 @@ test("venue precheck holds a bet worth $2 at mid that sells under $2, or has no 
     books: { "#291020": "0.20", "#300010": "0.48" },
   });
   const out = await precheckVenue({ address: WALLET }, { info: venue.info });
-  assert.deepEqual(out.positions, [{ key: "spot:#300010", title: "Outcome market 30001 (Yes)", valueUsd: 20, closable: true }]);
-  assert.deepEqual(out.held, [
-    { key: "spot:#291020", title: "Bulgaria v Iceland (Yes)", valueUsd: 2.1 },
-    { key: "spot:#291021", title: "Bulgaria v Iceland (No)", valueUsd: 15 },
+  assert.deepEqual(out.positions, [
+    { key: "spot:#291021", title: "Bulgaria v Iceland (No)", valueUsd: 15, closable: false },
+    { key: "spot:#300010", title: "Outcome market 30001 (Yes)", valueUsd: 20, closable: true },
   ]);
+  assert.deepEqual(out.held, [{ key: "spot:#291020", title: "Bulgaria v Iceland (Yes)", valueUsd: 2.1 }]);
   assert.equal(venue.calls.filter((t) => t === "l2Book").length, 3);
 
   const signer = fakeVenueSigner();
   const ex = fakeExchange(venue);
   const w = await withdrawVenue({ walletId: VENUE_WALLET_ID, address: WALLET, mode: "all" }, venueDeps(venue, signer, ex));
   assert.deepEqual(w.moved.map((m) => m.key), ["spot:#300010"]);
-  assert.deepEqual(w.kept.map((k) => [k.key, k.reason]), [["spot:#291020", "below_minimum"], ["spot:#291021", "not_closable"]]);
+  assert.deepEqual(w.kept.map((k) => [k.key, k.reason]), [["spot:#291020", "below_minimum"], ["spot:#291021", "no_counterparty"]]);
 });
 
 test("venue precheck: a Solana address is readable and empty, an HL error is unreadable", async () => {
@@ -416,7 +424,7 @@ test("venue withdraw refuses an unpinned or mismatched signer and sends nothing"
   }
 });
 
-test("venue withdraw --all cancels, sells with Ioc at bid x 0.95, and never calls mainSigner or a transfer", async () => {
+test("venue withdraw --all cancels, sells with a bounded Ioc limit, and never calls mainSigner or a transfer", async () => {
   const venue = fakeVenueInfo({
     balances: [
       { coin: "USDC", total: "500", hold: "4" },
@@ -439,13 +447,12 @@ test("venue withdraw --all cancels, sells with Ioc at bid x 0.95, and never call
     assert.equal(w.r, false);
     assert.match(w.c, /^0x[0-9a-f]{32}$/);
   }
-  assert.deepEqual(ex.orders.map((w) => [w.a, w.p, w.s]), [[1e8 + 291020, "0.4465", "25"], [1e8 + 291021, "0.475", "30"]]);
+  assert.deepEqual(ex.orders.map((w) => [w.a, w.p, w.s]), [[1e8 + 291020, "0.432", "25"], [1e8 + 291021, "0.459", "30"]]);
   assert.deepEqual(out.moved, [
     { key: "oid:77", title: "Sell 5 Bulgaria v Iceland (Yes)", valueUsd: 0, txHash: null },
-    { key: "spot:#291020", title: "Bulgaria v Iceland (Yes)", valueUsd: 11.1625, txHash: null },
+    { key: "spot:#291020", title: "Bulgaria v Iceland (Yes)", valueUsd: 11.75, txHash: null },
   ]);
   assert.deepEqual(out.kept, [{ key: "spot:#291021", title: "Bulgaria v Iceland (No)", valueUsd: 15, reason: "close_failed" }]);
-  assert.equal(sellPrice("0.33333"), 0.31666);
 });
 
 test("venue withdraw: an under-$2 sell is below_minimum, and a re-run with nothing left is empty", async () => {
@@ -619,4 +626,102 @@ test("awakeUntil follows the market expiry of a held bet and is null with nothin
   assert.equal(held.awakeUntil, new Date(expiry + 6 * HOUR).toISOString());
   const empty = await readPortfolio(WALLET, noticeDeps(fakeHip4({ fills: [{ coin: "#291020" }] })));
   assert.equal(empty.awakeUntil, null);
+});
+
+const book = (bid, ask, sz = 1000) => ({ bids: bid === null ? [] : [{ px: bid, sz }], asks: ask === null ? [] : [{ px: ask, sz }] });
+
+test("close rule boundaries: 10% of fair, or $1 for the whole position, and empty sides", () => {
+  const within = closeQuote(100, book(0.45, 0.55));
+  assert.equal(within.fairPrice, 0.5);
+  assert.equal(within.fairSource, "mid");
+  assert.equal(within.closePrice, 0.45);
+  assert.equal(within.closable, true);
+  assert.equal(within.limitPrice, 0.45);
+  const far = closeQuote(100, book(0.4, 0.6));
+  assert.equal(far.closable, false);
+  assert.equal(far.reason, "price_too_far");
+  const cheap = closeQuote(20, book(0.15, 0.25));
+  assert.equal(cheap.fairPrice, 0.2);
+  assert.equal(cheap.closable, true);
+  assert.equal(cheap.limitPrice, 0.15);
+  const tooCostly = closeQuote(20, book(0.14, 0.26));
+  assert.equal(tooCostly.closable, false);
+  assert.equal(tooCostly.reason, "price_too_far");
+  for (const empty of [book(null, 0.5), book(0.5, null), book(null, null)]) {
+    const q = closeQuote(10, empty);
+    assert.equal(q.closable, false);
+    assert.equal(q.reason, "no_counterparty");
+    assert.equal(q.fairPrice, null);
+    assert.equal(q.fairSource, null);
+  }
+  const thin = closeQuote(100, book(0.5, 0.52, 40));
+  assert.equal(thin.closable, false);
+  assert.equal(thin.reason, "no_counterparty");
+});
+
+test("closeOut carries the contract shape and precheck prints the same numbers", async () => {
+  const venue = fakeVenueInfo({
+    balances: [{ coin: "+291020", total: "25", hold: "0" }, { coin: "+291021", total: "30", hold: "0" }],
+    orders: [{ coin: "#291021", oid: 77, side: "B", limitPx: "0.4", sz: "10" }],
+    books: { "#291020": "0.49" },
+  });
+  const co = await toCloseOut(await (await import("../scripts/lib/closeout.mjs")).readOutcomeState(WALLET, { info: venue.info }), {
+    info: venue.info,
+    entries: new Map([["#291020", 0.45]]),
+  });
+  assert.deepEqual(Object.keys(co), ["freeUsd", "inTransitUsd", "positions", "orders", "held", "holdUntil"]);
+  assert.equal(co.freeUsd, 0);
+  assert.equal(co.inTransitUsd, 0);
+  assert.equal(co.holdUntil, null);
+  assert.deepEqual(co.positions[0], {
+    key: "spot:#291020", title: "Bulgaria v Iceland (Yes)", valueUsd: 12.5, size: 25, fairPrice: 0.5, fairSource: "mid",
+    closePrice: 0.49, entryPrice: 0.45, expiresAt: null, closable: true,
+  });
+  assert.equal(co.positions[1].fairPrice, null);
+  assert.equal(co.positions[1].closable, false);
+  assert.equal(co.positions[1].entryPrice, null);
+  const pre = await precheckVenue({ address: WALLET }, { info: venue.info });
+  assert.equal(pre.freeUsd, co.freeUsd);
+  assert.equal(pre.inTransitUsd, co.inTransitUsd);
+  assert.deepEqual(pre.positions, co.positions.map((p) => ({ key: p.key, title: p.title, valueUsd: p.valueUsd, closable: p.closable })));
+  assert.deepEqual(pre.orders, co.orders);
+  assert.deepEqual(pre.held, co.held);
+});
+
+test("closeOut expiresAt comes from the market description, with an offset", async () => {
+  const info = async (body) => {
+    if (body.type === "spotClearinghouseState") return { balances: [{ coin: "+449630", total: "10", hold: "0" }] };
+    if (body.type === "openOrders") return [];
+    if (body.type === "allMids") return { "#449630": "0.5" };
+    if (body.type === "outcomeMeta") return { outcomes: [{ outcome: 44963, name: "BTC up", description: "perp:BTC|expiry:20261201-0600", sideSpecs: [{ name: "Yes" }, { name: "No" }] }] };
+    if (body.type === "outcomeTemplates") return [];
+    return { levels: [[{ px: "0.49", sz: "1000" }], [{ px: "0.51", sz: "1000" }]] };
+  };
+  const { readCloseOut } = await import("../scripts/lib/closeout.mjs");
+  const co = await readCloseOut(WALLET, { info });
+  assert.equal(co.positions[0].expiresAt, "2026-12-01T06:00:00+00:00");
+});
+
+test("readPortfolio puts closeOut beside data on done, from the hip4 cost basis", async () => {
+  const hip4 = fakeHip4({ positions: [RAW_POSITIONS[0]] });
+  let seen = null;
+  const out = await readPortfolio(WALLET, deps(hip4, { readCloseOut: async (w, o) => ((seen = o), { freeUsd: 0, inTransitUsd: 0, positions: [], orders: [], held: [], holdUntil: null }) }));
+  assert.equal(out.status, "done");
+  assert.equal(out.closeOut.freeUsd, 0);
+  assert.equal(seen.entries.get("#291020"), 0.45);
+});
+
+test("knownAccount: true when the vault holds the wallet's trading key, false otherwise", async () => {
+  const { knownAccountFor } = await import("../scripts/lib/portfolio.mjs");
+  const mod = (status) => ({ venueCredentialName: (l, w) => `${l}.${w}`, getSecret: async () => ({ status }) });
+  assert.equal(await knownAccountFor(WALLET, { signerMod: mod("ok") }), true);
+  assert.equal(await knownAccountFor(WALLET, { signerMod: mod("not_found") }), false);
+  assert.equal(await knownAccountFor(WALLET, { signerMod: { getSecret: async () => ({ status: "ok" }) } }), false);
+  assert.equal(await knownAccountFor(WALLET, { signerMod: { venueCredentialName: () => null, getSecret: async () => ({ status: "ok" }) } }), false);
+});
+
+test("portfolio.mjs: closeOut sits next to data and an error envelope carries knownAccount", async () => {
+  const src = readFileSync(new URL("../scripts/portfolio.mjs", import.meta.url), "utf8");
+  assert.match(src, /envelope\.closeOut = closeOut/);
+  assert.match(src, /envelope\.knownAccount = true/);
 });
