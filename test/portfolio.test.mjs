@@ -779,3 +779,18 @@ test("precheck makes one set of Hyperliquid reads, plus l2Book per position", as
     assert.equal(venue.calls.filter((c) => c === "l2Book").length, balances.length);
   }
 });
+
+test("every error envelope portfolio.mjs prints has a string hint", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const script = new URL("../scripts/portfolio.mjs", import.meta.url).pathname;
+  for (const args of [[], ["--address", "nope"], ["bogus", "--address", WALLET], ["--address", WALLET, "--nope", "x"]]) {
+    const out = JSON.parse(execFileSync("node", [script, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
+    assert.equal(out.ok, false, args.join(" "));
+    assert.equal(typeof out.error.hint, "string", args.join(" "));
+    assert.ok(out.error.hint.length > 0);
+  }
+  for (const err of [new Error("boom"), new SkillError("X", "y"), { status: 429 }, { status: 503 }]) {
+    const e = mapVenueError(err);
+    assert.equal(typeof e.hint, "string", String(err?.message ?? err?.status));
+  }
+});

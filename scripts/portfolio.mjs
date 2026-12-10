@@ -12,7 +12,18 @@ import { assertWallet, readAddress, getBalances, getOpenOrders, getPositions, ma
 
 const SUBCOMMANDS = new Set(["positions", "orders", "balances"]);
 
+const BAD_ARGS_HINT = "Pass --address <0x wallet address>, optionally after positions, orders or balances.";
+
 await runScript(async () => {
+  try {
+    return await main();
+  } catch (err) {
+    if (err instanceof SkillError && err.code === "BAD_ARGS" && !err.hint) err.hint = BAD_ARGS_HINT;
+    throw err;
+  }
+});
+
+async function main() {
   const argv = process.argv.slice(2);
   const sub = argv[0] && !argv[0].startsWith("-") ? argv.shift() : null;
   if (sub && !SUBCOMMANDS.has(sub)) throw new SkillError("BAD_ARGS", `unknown subcommand ${sub}`);
@@ -40,5 +51,5 @@ await runScript(async () => {
     if (!sub && (await knownAccountFor(wallet))) envelope.knownAccount = true;
     return envelope;
   }
-});
+}
 process.exitCode = 0;

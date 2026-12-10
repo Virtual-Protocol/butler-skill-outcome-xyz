@@ -29,7 +29,7 @@ export function mapVenueError(err) {
   if ((status >= 500 && status < 600) || /\b5\d\d\b|HL_UNREACHABLE|fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|timed? ?out|network|socket/i.test(text)) {
     return new SkillError("VENUE_DOWN", "Hyperliquid could not be reached.", { hint: "Retry in a few minutes." });
   }
-  return new SkillError("UNEXPECTED", String(err?.message ?? err).slice(0, 200));
+  return new SkillError("UNEXPECTED", String(err?.message ?? err).slice(0, 200), { hint: "Unexpected failure. Retry in a few minutes; if it repeats, tell the owner." });
 }
 
 async function withHip4(deps, fn) {

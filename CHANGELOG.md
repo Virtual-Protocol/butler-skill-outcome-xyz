@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Every error `portfolio.mjs` prints carries a string `hint` (`UNEXPECTED` and `BAD_ARGS` had none), as the hub validator requires.
 - `portfolio.mjs` adds `closeOut` beside `data` on a `done` envelope (positions with size, fair price (mid of best bid and ask), close price (best bid), entry price, `expiresAt`, `closable`; orders; held; `freeUsd` 0, `inTransitUsd` 0, `holdUntil` null) and `knownAccount: true` on an error envelope when the vault holds the wallet's trading key.
 - One set of Hyperliquid reads per wallet: portfolio builds `closeOut` from the hip4 positions, orders and markets it already read (each read once) and adds only `l2Book` per held position; precheck reads spot state, open orders, mids, meta and templates once plus `l2Book` per position.
 - `venue.mjs precheck` is a thin wrapper over the same function (`scripts/lib/closeout.mjs`), so it prints the same numbers. A bet with no book or too far from fair value is now an open position with `closable: false`; only a bet under $2 is `held`.
