@@ -154,3 +154,19 @@ test("arguments, deposit size and share size", () => {
   assert.equal(sizeFor(3, 0.53), 5);
   assert.equal(sizeFor(2.65, 0.53), 5);
 });
+
+test("a fill or partial fill remembers where it was placed from; an unfilled bet does not", async () => {
+  const run = async (data) => {
+    const remembered = [];
+    const steps = fake((name) => {
+      if (name === "status.mjs") return ready;
+      if (name === "markets.mjs") return market;
+      if (name === "place_bet.mjs") return { status: "done", data: { wallet: "0xabc", coin: "#506110", avgPrice: 0.53, ...data } };
+    });
+    await placeBet(OPTS, steps, { ...plenty, remember: (...a) => remembered.push(a) });
+    return remembered;
+  };
+  assert.deepEqual(await run({ orderStatus: "filled", filledShares: 5 }), [["0xabc", "#506110", null]]);
+  assert.equal((await run({ orderStatus: "filled", filledShares: 2 })).length, 1);
+  assert.deepEqual(await run({ orderStatus: "resting", filledShares: 0 }), []);
+});

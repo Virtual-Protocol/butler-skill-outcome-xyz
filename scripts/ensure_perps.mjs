@@ -28,6 +28,7 @@ import {
   SIGNER_FLAGS,
   idempotencyKeyFrom,
   scriptDeadline,
+  PURPOSES,
 } from "./lib/common.mjs";
 
 runScript(async () => {
@@ -35,7 +36,7 @@ runScript(async () => {
   const amount = parseUsdAmount(args.amount, "amount");
   const signerMod = await loadSigner();
   const idempotencyKey = idempotencyKeyFrom(args, "ensure_perps", { isDev: Boolean(signerMod.isDev) });
-  const signer = await signerMod.mainSigner({ idempotencyKey, deadline: scriptDeadline() });
+  const signer = await signerMod.mainSigner({ idempotencyKey, deadline: scriptDeadline(), purpose: PURPOSES.approveAgent });
   const main = signer.address;
 
   const hl = await readHlBalances(main);

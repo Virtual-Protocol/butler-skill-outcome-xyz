@@ -24,6 +24,7 @@ import {
   hlInfo,
   idempotencyKeyFrom,
   scriptDeadline,
+  PURPOSES,
   loadPending,
   SkillError,
   RESUME_FLAGS,
@@ -36,7 +37,7 @@ runScript(async () => {
   if (args.resume && args.rotate) throw new SkillError("BAD_ARGS", "--resume and --rotate cannot be combined");
   const signerMod = await loadSigner();
   const key = idempotencyKeyFrom(args, SCRIPT, { isDev: Boolean(signerMod.isDev) });
-  const signer = await signerMod.mainSigner({ idempotencyKey: key, deadline: scriptDeadline() });
+  const signer = await signerMod.mainSigner({ idempotencyKey: key, deadline: scriptDeadline(), purpose: PURPOSES.approveAgent });
   const main = signer.address;
 
   const role = await hlInfo({ type: "userRole", user: main });

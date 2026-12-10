@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseSideCoin } from "@outcome.xyz/hip4";
-import { SkillError } from "../scripts/lib/common.mjs";
-import { readFileSync } from "node:fs";
+import { SkillError, placedFrom, rememberPlacedFrom, placedFromOf } from "../scripts/lib/common.mjs";
+import { readFileSync, mkdtempSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { precheck as precheckVenue, withdraw as withdrawVenue, runVenue, sellPrice, sellCloid, runKeyFor, titleBook } from "../scripts/venue.mjs";
 import { getPositions, getOpenOrders, getBalances, toPortfolio, readPortfolio, mapVenueError, readAddress } from "../scripts/lib/portfolio.mjs";
 
@@ -53,7 +55,7 @@ const RAW_POSITIONS = [
   },
 ];
 
-function fakeHip4({ positions = [], orders = [], fills = [], markets = MARKETS, fail = null } = {}) {
+function fakeHip4({ positions = [], orders = [], fills = [], markets = MARKETS, fail = null, settledMap = {} } = {}) {
   const guard = (v) => async () => {
     if (fail) throw fail;
     return v;
@@ -61,12 +63,12 @@ function fakeHip4({ positions = [], orders = [], fills = [], markets = MARKETS, 
   return {
     account: { fetchPositions: guard(positions), fetchOpenOrders: guard(orders) },
     events: { fetchMarkets: guard(markets) },
-    client: { fetchUserFillsByTime: guard(fills) },
+    client: { fetchUserFillsByTime: guard(fills), fetchSettledOutcome: async (id) => settledMap[id] ?? null, fetchOutcomeTemplates: async () => [] },
     destroy() {},
   };
 }
 
-const deps = (hip4, extra = {}) => ({ hip4, parseSideCoin, ...extra });
+const deps = (hip4, extra = {}) => ({ hip4, parseSideCoin, readHistoricalOrders: async () => [], preview: false, ...extra });
 
 function assertCaps(p) {
   assert.equal(p.currency, "USD");
@@ -499,4 +501,122 @@ test("venue titles render template market names from outcomeTemplates", () => {
   assert.equal(title("#459431"), "NFL Regular Season: Tampa Bay Buccaneers v Carolina Panthers (CAR)");
   assert.equal(title("#14900"), "Plain market (Yes)");
   assert.equal(titleBook(meta)("#449630"), "Outcome market 44963 (Yes)");
+});
+
+const NOW = Date.parse("2026-12-09T12:00:00.000Z");
+const HOUR = 3_600_000;
+const SETTLED_SPEC = { outcome: 777, name: "Sunrise", sideSpecs: [{ name: "Yes" }, { name: "No" }] };
+const classifyOutcome = (spec) => ({ parsedName: spec.name, parsedQuestionName: null });
+const fill = (over) => ({ coin: "#7770", side: "B", px: "0.4", sz: "10", time: NOW - 5 * HOUR, oid: 1, ...over });
+const noticeDeps = (hip4, extra = {}) => deps(hip4, { now: NOW, classifyOutcome, ...extra });
+
+test("a settled winning bet gives one notice with a stable key and what it paid", async () => {
+  const hip4 = fakeHip4({ fills: [fill({})], settledMap: { 777: { spec: SETTLED_SPEC, settleFraction: "1" } } });
+  const a = await readPortfolio(WALLET, noticeDeps(hip4));
+  const b = await readPortfolio(WALLET, noticeDeps(hip4));
+  assert.equal(a.notices.length, 1);
+  assert.equal(a.notices[0].key, "settled:777");
+  assert.equal(a.notices[0].key, b.notices[0].key);
+  assert.equal(a.notices[0].text.en, 'Your bet on "Sunrise" (Yes) won and paid about $10.00.');
+  assert.ok(a.notices[0].text.ko && a.notices[0].text.zh);
+  assert.ok(!/[0-9$%]/.test(a.notices[0].push.en));
+});
+
+test("a settled losing bet and a split payout read as lost and split", async () => {
+  const lost = await readPortfolio(WALLET, noticeDeps(fakeHip4({ fills: [fill({})], settledMap: { 777: { spec: SETTLED_SPEC, settleFraction: "0" } } })));
+  assert.equal(lost.notices[0].text.en, 'Your bet on "Sunrise" (Yes) lost, so it paid nothing.');
+  const split = await readPortfolio(WALLET, noticeDeps(fakeHip4({ fills: [fill({})], settledMap: { 777: { spec: SETTLED_SPEC, settleFraction: "0.5" } } })));
+  assert.match(split.notices[0].text.en, /split payout.*about \$5\.00/);
+});
+
+test("a bet sold before settlement or still held gives no settled notice", async () => {
+  const settledMap = { 777: { spec: SETTLED_SPEC, settleFraction: "1" } };
+  const sold = await readPortfolio(WALLET, noticeDeps(fakeHip4({ fills: [fill({}), fill({ side: "A", oid: 2 })], settledMap })));
+  assert.deepEqual(sold.notices, []);
+  const old = await readPortfolio(WALLET, noticeDeps(fakeHip4({ fills: [fill({ time: NOW - 40 * 24 * HOUR })], settledMap })));
+  assert.deepEqual(old.notices, []);
+});
+
+test("order fills, partial fills, cancels and expiries never give a notice", async () => {
+  const fills = [{ coin: "#291020", side: "B", px: "0.4", sz: "4", time: NOW - 3 * HOUR, oid: 55 }];
+  const open = await readPortfolio(
+    WALLET,
+    noticeDeps(fakeHip4({ fills, orders: [{ coin: "#291020", side: "B", limitPx: "0.4", sz: "6", origSz: "10", oid: 55, timestamp: NOW - 5 * HOUR }] })),
+  );
+  assert.deepEqual(open.notices, []);
+  const gone = await readPortfolio(WALLET, noticeDeps(fakeHip4({ markets: [], fills: [{ ...fills[0], time: NOW - 100 * 24 * HOUR }] })));
+  assert.deepEqual(gone.notices, []);
+});
+
+const DUTY = "123e4567-e89b-12d3-a456-426614174000";
+
+async function withEnv(env, fn) {
+  const saved = {};
+  for (const k of Object.keys(env)) saved[k] = process.env[k];
+  for (const k of ["BEVO_SKILL_DATA_DIR", "BEVO_SESSION_ID", "BEVO_TURN_SESSION_KEY"]) delete process.env[k];
+  Object.assign(process.env, env);
+  try {
+    return await fn();
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
+
+test("placedFrom reads a duty key first, then the chat key, never anything else", () => {
+  assert.deepEqual(placedFrom({ BEVO_SESSION_ID: `agent:main:bevo:duty:${DUTY}`, BEVO_TURN_SESSION_KEY: "agent:main:bevo:thread-1" }), { dutyId: DUTY });
+  assert.deepEqual(placedFrom({ BEVO_SESSION_ID: "agent:main:bevo:main", BEVO_TURN_SESSION_KEY: "agent:main:bevo:thread-1" }), { sessionKey: "agent:main:bevo:thread-1" });
+  assert.equal(placedFrom({ BEVO_SESSION_ID: "agent:main:bevo:main" }), null);
+  assert.equal(placedFrom({}), null);
+});
+
+test("remembering a source is a no-op without the data dir, and is read back until it lapses", () => {
+  const env = { BEVO_SESSION_ID: `agent:main:bevo:duty:${DUTY}` };
+  assert.equal(rememberPlacedFrom(WALLET, "#7770", null, { env, now: NOW }), false);
+  const dir = mkdtempSync(join(tmpdir(), "placed-"));
+  const full = { ...env, BEVO_SKILL_DATA_DIR: dir };
+  assert.equal(rememberPlacedFrom(WALLET, "#7770", NOW + HOUR, { env: full, now: NOW }), true);
+  const files = readdirSync(join(dir, "outcome-xyz", "placed-from"));
+  assert.equal(files.length, 1);
+  assert.match(files[0], /^[0-9a-f]{32}\.json$/);
+  assert.deepEqual(placedFromOf(WALLET.toUpperCase().replace("0X", "0x"), "#7770", { env: full, now: NOW + 2 * HOUR }), { dutyId: DUTY });
+  assert.equal(placedFromOf(WALLET, "#7771", { env: full, now: NOW }), null);
+  assert.equal(placedFromOf(WALLET, "#7770", { env: full, now: NOW + 31 * 24 * HOUR + HOUR }), null);
+  rememberPlacedFrom(WALLET, "#7771", null, { env: full, now: NOW + 40 * 24 * HOUR });
+  assert.equal(readdirSync(join(dir, "outcome-xyz", "placed-from")).length, 1);
+});
+
+test("a settled notice carries placedFrom only when the bet's source was remembered", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "placed-"));
+  const settledMap = { 777: { spec: SETTLED_SPEC, settleFraction: "1" } };
+  const read = () => readPortfolio(WALLET, noticeDeps(fakeHip4({ fills: [fill({})], settledMap })));
+  await withEnv({ BEVO_SKILL_DATA_DIR: dir, BEVO_SESSION_ID: `agent:main:bevo:duty:${DUTY}` }, async () => {
+    const before = await read();
+    assert.equal("placedFrom" in before.notices[0], false);
+    rememberPlacedFrom(WALLET, "#7770", null, { now: NOW });
+    const after = await read();
+    assert.deepEqual(after.notices[0].placedFrom, { dutyId: DUTY });
+  });
+});
+
+test("preview prefixes keys, widens the window, and invents nothing", async () => {
+  const settledMap = { 777: { spec: SETTLED_SPEC, settleFraction: "1" } };
+  const aged = fill({ time: NOW - 20 * 24 * HOUR });
+  const normal = await readPortfolio(WALLET, noticeDeps(fakeHip4({ fills: [aged], settledMap })));
+  assert.deepEqual(normal.notices, []);
+  const preview = await readPortfolio(WALLET, noticeDeps(fakeHip4({ fills: [aged], settledMap }), { preview: true }));
+  assert.deepEqual(preview.notices.map((n) => n.key), ["preview:settled:777"]);
+  const none = await readPortfolio(WALLET, noticeDeps(fakeHip4({ fills: [{ coin: "#291020" }] }), { preview: true }));
+  assert.deepEqual(none.notices, []);
+});
+
+test("awakeUntil follows the market expiry of a held bet and is null with nothing held", async () => {
+  const expiry = NOW + 2 * HOUR;
+  const markets = [{ ...MARKETS[0], expiry }];
+  const held = await readPortfolio(WALLET, noticeDeps(fakeHip4({ positions: RAW_POSITIONS, markets })));
+  assert.equal(held.awakeUntil, new Date(expiry + 6 * HOUR).toISOString());
+  const empty = await readPortfolio(WALLET, noticeDeps(fakeHip4({ fills: [{ coin: "#291020" }] })));
+  assert.equal(empty.awakeUntil, null);
 });

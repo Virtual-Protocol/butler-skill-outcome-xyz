@@ -26,8 +26,10 @@ await runScript(async () => {
     if (sub === "balances") {
       return okEnvelope("done", { wallet, asOf: new Date().toISOString(), note: "Hyperliquid spot USDC, not part of the Outcome portfolio value", balances: await getBalances(wallet) });
     }
-    const { status, data } = await readPortfolio(wallet);
-    return okEnvelope(status, data);
+    const { status, data, notices, awakeUntil } = await readPortfolio(wallet);
+    const envelope = okEnvelope(status, data);
+    if (status === "done") Object.assign(envelope, { notices, awakeUntil });
+    return envelope;
   } catch (err) {
     const e = mapVenueError(err);
     if (e.code === "BAD_ARGS") throw e;

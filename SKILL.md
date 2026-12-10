@@ -1,7 +1,7 @@
 ---
 name: outcome-xyz
 description: "Bet on Outcome.xyz prediction markets (Hyperliquid HIP-4): find markets, fund or withdraw from Hyperliquid, set up the trading key, place or cancel limit orders, read positions. Runs scripts."
-version: 2.4.0
+version: 2.5.0
 metadata: {"butler":{"moneyMoving":true,"venue":{"id":"outcomexyz","precheck":["node","scripts/venue.mjs","precheck"],"withdraw":["node","scripts/venue.mjs","withdraw"]},"portfolio":{"script":"scripts/portfolio.mjs","site":"https://outcome.xyz","name":"Outcome","chains":["evm"]},"keywords":["prediction market","outcome","outcome.xyz","HIP-4","hyperliquid prediction","bet on","buy yes","buy no","sell prediction","prediction positions","prediction balance","cancel prediction order","deposit hyperliquid","withdraw from hyperliquid","withdraw prediction","trading key"],"requires":{"bins":["acp","bevo-wallet","node","npm"]},"templates":["outcome-bet"]}}
 ---
 
@@ -28,7 +28,7 @@ If it fails, say so and stop. Scripts live at
 in every command. The scripts: `scripts/status.mjs`, `scripts/markets.mjs`,
 `scripts/account.mjs`, `scripts/setup_agent.mjs`, `scripts/deposit.mjs`,
 `scripts/ensure_spot.mjs`, `scripts/ensure_perps.mjs`, `scripts/withdraw.mjs`,
-`scripts/place_bet.mjs`, `scripts/bet.mjs`, `scripts/cancel.mjs`, `scripts/revoke_agent.mjs`,
+`scripts/place_bet.mjs` (internal, called by `bet.mjs`; never call it directly), `scripts/bet.mjs`, `scripts/cancel.mjs`, `scripts/revoke_agent.mjs`,
 `scripts/portfolio.mjs`.
 
 ### Credentials
@@ -117,7 +117,7 @@ in 1–2 min. `NOT_FILLED` → nothing bought; retry with a NEW key. `ORDER_UNKN
    node "${BEVO_SKILLS_DIR:-$HOME/skills}/outcome-xyz/scripts/markets.mjs" --venue out --query btc
    ```
 
-   Then `markets.mjs --id 37348` gives `sides[].bestBid` / `bestAsk`. Shares = floor(budget ÷
+   Then `markets.mjs --id 37348` gives `sides[].buyPrice` (best ask) / `sellPrice` (best bid). Quote the buy price when buying and the sell price when selling, never the mid. Shares = floor(budget ÷
    price), at least ceil(2 ÷ price). Settled → say so.
 
 6. [FIXED] **Place one limit order** (`--outcome YES|NO`, `--side buy|sell`):
@@ -125,6 +125,8 @@ in 1–2 min. `NOT_FILLED` → nothing bought; retry with a NEW key. `ORDER_UNKN
    ```sh
    node "${BEVO_SKILLS_DIR:-$HOME/skills}/outcome-xyz/scripts/place_bet.mjs" --market 37348 --outcome YES --side buy --size 40 --price 0.47 --idempotency-key pm-bet-1119-1033
    ```
+
+   Place bets only with `bet.mjs`; if it refuses, tell the owner why with its hint and stop; never work around it with `place_bet.mjs`.
 
    Fill now: best ask (buy) / best bid (sell) plus `--tif FAK`; default GTC rests. Selling
    needs the shares. Whether it filled is `data.orderStatus` (`filled` or `resting`), with

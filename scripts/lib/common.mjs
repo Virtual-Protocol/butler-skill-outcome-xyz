@@ -24,7 +24,7 @@
 // exported so the unit tests can exercise them without any network.
 
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync, unlinkSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, unlinkSync, existsSync, readdirSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -46,6 +46,12 @@ export const USDC_DECIMALS = 6;
 export const HL_BRIDGE2 = "0x2df1c51e09aecf9cacb7bc98cb1742757f163df7";
 /** Mainnet spot USDC token id ("name:tokenId") used by agentSendAsset. */
 export const HL_SPOT_USDC_TOKEN = "USDC:0x6d1e7cde53ba9467b783cb7c530ce054";
+export const PURPOSES = Object.freeze({
+  approveAgent: "Approve Butler's trading key for Outcome.xyz",
+  revokeAgent: "Remove Butler's trading key from Outcome.xyz",
+  deposit: "Move USDC to Outcome.xyz",
+  withdraw: "Withdraw USDC from Outcome.xyz",
+});
 export const HL_INFO_URL = "https://api.hyperliquid.xyz/info";
 export const DEFAULT_ARBITRUM_RPC = "https://arb1.arbitrum.io/rpc";
 /** Hyperliquid wants every user-signed EIP-712 action on Arbitrum's chain id. */
@@ -1447,4 +1453,85 @@ export function currentCommand() {
     filtered.push(args[i]);
   }
   return ["node", script, ...filtered].map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, "'\\''")}'`)).join(" ");
+}
+
+const DUTY_SESSION_RE = /^agent:main:bevo:duty:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+export const PLACED_FROM_MAX_FILES = 2000;
+export const PLACED_FROM_KEEP_MS = 30 * DAY_MS;
+
+export function placedFrom(env = process.env) {
+  const session = String(env.BEVO_SESSION_ID ?? "");
+  const duty = DUTY_SESSION_RE.exec(session);
+  if (duty) return { dutyId: duty[1].toLowerCase() };
+  const turn = String(env.BEVO_TURN_SESSION_KEY ?? "");
+  if (turn.length >= 1 && turn.length <= 200) return { sessionKey: turn };
+  return null;
+}
+
+function placedFromDir(env) {
+  const base = env.BEVO_SKILL_DATA_DIR;
+  return base && isAbsolute(base) ? join(base, "outcome-xyz", "placed-from") : null;
+}
+
+function placedFromFile(dir, wallet, coin) {
+  const id = createHash("sha256").update(`${String(wallet).toLowerCase()}|${coin}`).digest("hex").slice(0, 32);
+  return join(dir, `${id}.json`);
+}
+
+function prunePlacedFrom(dir, now) {
+  const rows = [];
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".json")) continue;
+    const file = join(dir, name);
+    try {
+      const row = JSON.parse(readFileSync(file, "utf8"));
+      if (!(Number(row.until) > now)) unlinkSync(file);
+      else rows.push({ file, at: Number(row.at) || 0 });
+    } catch {
+      try {
+        unlinkSync(file);
+      } catch {}
+    }
+  }
+  rows.sort((a, b) => a.at - b.at);
+  for (const row of rows.slice(0, Math.max(0, rows.length - PLACED_FROM_MAX_FILES))) {
+    try {
+      unlinkSync(row.file);
+    } catch {}
+  }
+}
+
+export function rememberPlacedFrom(wallet, coin, until = null, { env = process.env, now = Date.now() } = {}) {
+  const dir = placedFromDir(env);
+  const from = placedFrom(env);
+  if (!dir || !from || !wallet || !coin) return false;
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const file = placedFromFile(dir, wallet, coin);
+    const wanted = Number.isFinite(Number(until)) && Number(until) > 0 ? Number(until) + PLACED_FROM_KEEP_MS : now + PLACED_FROM_KEEP_MS;
+    let keep = wanted;
+    try {
+      keep = Math.max(wanted, Number(JSON.parse(readFileSync(file, "utf8")).until) || 0);
+    } catch {}
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ placedFrom: from, at: now, until: keep }), { mode: 0o600 });
+    renameSync(tmp, file);
+    prunePlacedFrom(dir, now);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function placedFromOf(wallet, coin, { env = process.env, now = Date.now() } = {}) {
+  const dir = placedFromDir(env);
+  if (!dir || !wallet || !coin) return null;
+  try {
+    const row = JSON.parse(readFileSync(placedFromFile(dir, wallet, coin), "utf8"));
+    const from = row.placedFrom;
+    if (!(Number(row.until) > now) || !from) return null;
+    if (typeof from.dutyId === "string") return { dutyId: from.dutyId };
+    if (typeof from.sessionKey === "string") return { sessionKey: from.sessionKey };
+  } catch {}
+  return null;
 }

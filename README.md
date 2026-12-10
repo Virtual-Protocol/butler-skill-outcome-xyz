@@ -29,6 +29,21 @@ in spot), then `revoke_agent`; reads `markets`, `account`, `portfolio`. Duty-wal
 (`precheck` / `withdraw`), run by the Butler. Needs a container whose signer
 exports `AGENT_KEY_STORE = 'vault'` (else `SIGNER_OUTDATED`). Unit tests (no network): `npm test`.
 
+## Notices
+
+`portfolio.mjs` tells the owner only what happens later and settles their money (butler-skills
+`SKILL_STANDARD.md` "What deserves a notice"). Fills, partial fills, cancels and expiries of orders
+are never notices: they are the chat reply or need nothing from the owner.
+
+| Event | Why it is told | Key |
+| --- | --- | --- |
+| A bet settled (won, lost or split payout) | Every settlement is told: it is the final result of money the owner put in | `settled:<market id>` (`preview:settled:<market id>` in preview) |
+
+`awakeUntil` keeps the Butler up while a bet is held, until its market's expiry plus 6 hours (at most 30 days). With
+`BEVO_NOTICE_PREVIEW=1` the recent real settlements are told again under `preview:` keys. A notice carries
+`placedFrom` (the duty or chat that placed the bet) when `bet.mjs` / `place_bet.mjs` recorded it under
+`$BEVO_SKILL_DATA_DIR/outcome-xyz/placed-from/`.
+
 ## Publishing notes
 
 - The hub publishes `SKILL.md` and `references/**/*.md`; publishing `scripts/**/*.mjs` and

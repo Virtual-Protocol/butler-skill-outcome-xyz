@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.5.0
+
+- Price quoting: `markets.mjs --id` gives each side `buyPrice` (best ask) and `sellPrice` (best bid), and
+  `SKILL.md` has Butler quote the ask to buy and the bid to sell, never the mid.
+- `SKILL.md` marks `place_bet.mjs` internal: Butler bets only through `bet.mjs` and reports a refusal
+  (e.g. TOO_SMALL) to the owner instead of working around it.
+- The owner is told when a bet settles: portfolio output carries a one-time notice per settled bet,
+  linked to the duty or chat that placed it (`placedFrom`, remembered at placement).
+- Approval cards say what each signature is for: every wallet signature passes a plain purpose
+  ("Approve Butler's trading key for Outcome.xyz", "Remove Butler's trading key from Outcome.xyz",
+  "Move USDC to Outcome.xyz", "Withdraw USDC from Outcome.xyz").
+
 ## 2.4.0
 
 - A duty's first Hyperliquid deposit loses about $1.2 (Hyperliquid's first-deposit fee and the bridge):

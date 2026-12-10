@@ -28,10 +28,12 @@ import {
   ensureAgent,
   pendingTrap,
   ceilCents,
+  rememberPlacedFrom,
   SkillError,
   SIGNER_FLAGS,
   idempotencyKeyFrom,
   scriptDeadline,
+  PURPOSES,
 } from "./lib/common.mjs";
 
 const TIFS = new Set(["GTC", "ALO", "FAK"]);
@@ -65,7 +67,7 @@ runScript(async () => {
     const signerMod = await loadSigner();
     const idempotencyKey = idempotencyKeyFrom(args, "place_bet", { isDev: Boolean(signerMod.isDev) });
     const order = validateOrder({ size: args.size, price: args.price, side, isDev: Boolean(signerMod.isDev) });
-    const signer = await signerMod.mainSigner({ idempotencyKey, deadline: scriptDeadline() });
+    const signer = await signerMod.mainSigner({ idempotencyKey, deadline: scriptDeadline(), purpose: PURPOSES.approveAgent });
     const main = signer.address;
     const cloid = orderCloid("place_bet", idempotencyKey);
     await assertCloidFresh(main, cloid);
@@ -132,7 +134,11 @@ runScript(async () => {
         cloid,
       });
       const res = await placeOutcomeOrder({ agent, trap: pendingTrap(), main, wire, errorData: summary });
-      return okEnvelope("done", { ...summary, orderId: res.orderId, orderStatus: res.orderStatus, filledShares: res.filledShares, avgPrice: res.avgPrice ?? null });
+      if (res.orderStatus === "filled" || res.orderStatus === "resting" || Number(res.filledShares) > 0) {
+        const expiry = Number(market.expiry);
+        rememberPlacedFrom(main, coin, Number.isFinite(expiry) && expiry > 0 ? expiry : null);
+      }
+      return okEnvelope("done", { ...summary, wallet: main, orderId: res.orderId, orderStatus: res.orderStatus, filledShares: res.filledShares, avgPrice: res.avgPrice ?? null });
     } finally {
       hip4.destroy();
     }

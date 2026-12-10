@@ -33,6 +33,7 @@ import {
   round6,
   idempotencyKeyFrom,
   scriptDeadline,
+  PURPOSES,
   stepBudgetMs,
   savePending,
   loadPending,
@@ -64,7 +65,7 @@ runScript(async () => {
       resumeHint: `This deposit key already ran: re-check it with --resume ${key}. Never start another deposit with a new key until status shows this one did not happen.`,
     });
   }
-  const signer = await signerMod.mainSigner({ idempotencyKey: key, deadline: scriptDeadline() });
+  const signer = await signerMod.mainSigner({ idempotencyKey: key, deadline: scriptDeadline(), purpose: PURPOSES.deposit });
   const main = signer.address;
   const client = await arbitrumClient();
 
