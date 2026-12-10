@@ -705,7 +705,7 @@ test("closeOut expiresAt comes from the market description, with an offset", asy
 test("readPortfolio puts closeOut beside data on done, from the hip4 cost basis", async () => {
   const hip4 = fakeHip4({ positions: [RAW_POSITIONS[0]] });
   let seen = null;
-  const out = await readPortfolio(WALLET, deps(hip4, { readCloseOut: async (w, o) => ((seen = o), { freeUsd: 0, inTransitUsd: 0, positions: [], orders: [], held: [], holdUntil: null }) }));
+  const out = await readPortfolio(WALLET, deps(hip4, { readCloseOut: async (state, o) => ((seen = o), { freeUsd: 0, inTransitUsd: 0, positions: [], orders: [], held: [], holdUntil: null }) }));
   assert.equal(out.status, "done");
   assert.equal(out.closeOut.freeUsd, 0);
   assert.equal(seen.entries.get("#291020"), 0.45);
@@ -724,4 +724,58 @@ test("portfolio.mjs: closeOut sits next to data and an error envelope carries kn
   const src = readFileSync(new URL("../scripts/portfolio.mjs", import.meta.url), "utf8");
   assert.match(src, /envelope\.closeOut = closeOut/);
   assert.match(src, /envelope\.knownAccount = true/);
+});
+
+function countingHip4(inner) {
+  const calls = [];
+  const wrap = (group, name) => async (...a) => {
+    calls.push(`${group}.${name}`);
+    return inner[group][name](...a);
+  };
+  return {
+    calls,
+    hip4: {
+      account: { fetchPositions: wrap("account", "fetchPositions"), fetchOpenOrders: wrap("account", "fetchOpenOrders") },
+      events: { fetchMarkets: wrap("events", "fetchMarkets") },
+      client: {
+        fetchUserFillsByTime: wrap("client", "fetchUserFillsByTime"),
+        fetchSettledOutcome: wrap("client", "fetchSettledOutcome"),
+        fetchOutcomeTemplates: wrap("client", "fetchOutcomeTemplates"),
+      },
+      destroy() {},
+    },
+  };
+}
+
+test("portfolio makes one set of Hyperliquid reads per wallet and only l2Book per position", async () => {
+  for (const positions of [[], RAW_POSITIONS]) {
+    const counted = countingHip4(fakeHip4({ positions, fills: [{ coin: "#291020", side: "B", px: "0.4", sz: "4", time: NOW - 3 * HOUR, oid: 55 }], orders: [{ coin: "#291021", oid: 77, side: "B", limitPx: "0.4", sz: "10" }] }));
+    const infoCalls = [];
+    const info = async (body) => {
+      infoCalls.push(body.type);
+      return { levels: [[{ px: "0.49", sz: "1000" }], [{ px: "0.51", sz: "1000" }]] };
+    };
+    const out = await readPortfolio(WALLET, deps(counted.hip4, { info, readCloseOut: undefined }));
+    assert.equal(out.status, "done");
+    assert.deepEqual(infoCalls, positions.map(() => "l2Book"));
+    for (const name of ["account.fetchPositions", "account.fetchOpenOrders", "events.fetchMarkets"]) {
+      assert.equal(counted.calls.filter((c) => c === name).length, 1, name);
+    }
+    assert.equal(out.closeOut.positions.length, positions.length);
+    assert.equal(out.closeOut.orders.length, 1);
+    if (positions.length) {
+      assert.equal(out.closeOut.positions[0].title, "Bulgaria v Iceland (Yes)");
+      assert.equal(out.closeOut.positions[0].entryPrice, 0.45);
+      assert.equal(out.closeOut.positions[0].fairPrice, 0.5);
+    }
+  }
+});
+
+test("precheck makes one set of Hyperliquid reads, plus l2Book per position", async () => {
+  for (const balances of [[], [{ coin: "+291020", total: "25", hold: "0" }, { coin: "+291021", total: "30", hold: "0" }]]) {
+    const venue = fakeVenueInfo({ balances, books: { "#291020": "0.49", "#291021": "0.49" } });
+    await precheckVenue({ address: WALLET }, { info: venue.info });
+    assert.deepEqual(venue.calls.filter((c) => c !== "l2Book").sort(), ["allMids", "openOrders", "outcomeMeta", "outcomeTemplates", "spotClearinghouseState"]);
+    assert.equal(venue.calls.filter((c) => c === "l2Book").length, balances.length);
+  }
 });

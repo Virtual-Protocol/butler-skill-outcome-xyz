@@ -112,13 +112,23 @@ size in shares). A market no longer live but settled returns
 
 ### portfolio.mjs
 
-`scripts/portfolio.mjs` composes the exports of `scripts/lib/portfolio.mjs`:
+`scripts/portfolio.mjs` composes the exports of `scripts/lib/portfolio.mjs` (settled notices come from `scripts/lib/notices.mjs`):
 `getPositions(wallet)`, `getOpenOrders(wallet)`, `getBalances(wallet)` and the pure
 `toPortfolio({wallet, positions, asOf})`. The full envelope (`portfolio/v1`):
 
 ```json
 {"ok":true,"status":"done","data":{"wallet":"<the --address address>","asOf":"2026-11-25T10:00:00.000Z","currency":"USD","valueUsd":12.5,"availableUsd":null,"positions":[{"id":"#291020","market":"Bulgaria v Iceland","outcome":"YES","side":"Yes","size":25,"unit":"shares","entryPrice":0.45,"markPrice":0.5,"valueUsd":12.5,"pnlUsd":1.25,"details":[{"label":"Coin","value":"#291020"},{"label":"Pays if it wins (USD)","value":"25"}]}],"orders":null},"error":null}
 ```
+
+Field notes (moved from SKILL.md):
+
+`valueUsd` counts the bets only: shares × mark price (the live mid), for every outcome
+held. Cash on Hyperliquid and perps belong to the Hyperliquid read, so they are never in it.
+`size` is shares; `outcome` is YES or NO; `side` is the side's name; `entryPrice` and
+`pnlUsd` are null when the cost basis is unknown. `status: "not_used"` means the wallet
+never held, traded or ordered an outcome. A wallet whose bets all settled is `done` with
+`valueUsd: 0`. Errors: `RATE_LIMITED` (HTTP 429), `VENUE_DOWN` (5xx or network),
+`UNEXPECTED`, `BAD_ARGS` (not a 0x address).
 
 `done` also carries top-level `closeOut` (built by `scripts/lib/closeout.mjs`, the one function `venue.mjs precheck` wraps):
 `{freeUsd:0, inTransitUsd:0, positions:[{key,title,valueUsd,size,fairPrice,fairSource:"mid"|null,closePrice,entryPrice,expiresAt,closable}], orders:[{key,title,reservedUsd}], held:[{key,title,valueUsd}], holdUntil:null}`.

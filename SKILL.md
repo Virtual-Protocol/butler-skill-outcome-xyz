@@ -180,20 +180,10 @@ node "${BEVO_SKILLS_DIR:-$HOME/skills}/outcome-xyz/scripts/portfolio.mjs" --addr
 The Butler's sync also passes `--walletid <walletId>` for a Butler wallet; the read uses
 `--address` only. A lone `--wallet 0x...` (deprecated) still reads that address.
 
-The full output shape and an example: `references/commands.md` § portfolio.mjs.
-
-`valueUsd` counts the bets only: shares × mark price (the live mid), for every outcome
-held. Cash on Hyperliquid and perps belong to the Hyperliquid read, so they are never in it.
-`size` is shares; `outcome` is YES or NO; `side` is the side's name; `entryPrice` and
-`pnlUsd` are null when the cost basis is unknown. `status: "not_used"` means the wallet
-never held, traded or ordered an outcome. A wallet whose bets all settled is `done` with
-`valueUsd: 0`. Errors: `RATE_LIMITED` (HTTP 429), `VENUE_DOWN` (5xx or network),
-`UNEXPECTED`, `BAD_ARGS` (not a 0x address).
+`valueUsd` counts the bets only, at the live mid; cash and perps belong to the Hyperliquid read. `not_used` means the wallet never held, traded or ordered an outcome. `done` also carries a top-level `closeOut`; errors may carry `knownAccount`. Output shape, fields, errors: `references/commands.md` § portfolio.mjs.
 
 When your owner asks "my positions on Outcome": run `portfolio.mjs positions --address <their
 wallet>` and quote this turn's output; for orders or cash run `orders` or `balances`.
-
-`done` also carries a top-level `closeOut` and errors may carry `knownAccount` (`references/commands.md` § portfolio.mjs); `venue.mjs precheck` prints the same numbers.
 
 ### Duty usage
 

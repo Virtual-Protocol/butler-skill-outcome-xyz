@@ -1,5 +1,5 @@
 import { buildNotices } from "./notices.mjs";
-import { readCloseOut } from "./closeout.mjs";
+import { toCloseOut } from "./closeout.mjs";
 import { AGENT_KEY_LABEL, loadSigner, SkillError, createHip4, readHlBalances, outcomeCatalog, round6, num } from "./common.mjs";
 
 export const MAX_POSITIONS = 50;
@@ -159,9 +159,60 @@ export function toPortfolio({ wallet, positions, asOf }) {
   };
 }
 
+function memoized(hip4) {
+  const cache = new Map();
+  const once = (name, fn) => (...args) => {
+    const key = `${name}:${JSON.stringify(args)}`;
+    if (!cache.has(key)) cache.set(key, fn(...args));
+    return cache.get(key);
+  };
+  return {
+    account: {
+      fetchPositions: once("positions", (...a) => hip4.account.fetchPositions(...a)),
+      fetchOpenOrders: once("orders", (...a) => hip4.account.fetchOpenOrders(...a)),
+    },
+    events: { fetchMarkets: once("markets", (...a) => hip4.events.fetchMarkets(...a)) },
+    client: hip4.client,
+    destroy: () => hip4.destroy?.(),
+  };
+}
+
+export function closeOutState({ positionsRaw, ordersRaw, markets, parse }) {
+  const { isOutcomeCoin, describe } = outcomeCatalog(markets, parse);
+  const expiry = new Map();
+  for (const m of Array.isArray(markets) ? markets : []) {
+    const ms = Number(m.expiry);
+    if (Number.isFinite(ms) && ms > 0) expiry.set(String(m.outcomeId), new Date(ms).toISOString().replace("Z", "+00:00"));
+  }
+  const nameOf = (coin, p = {}) => {
+    const meta = describe(coin);
+    const market = p.parsedMarketQuestion || p.marketQuestion || meta.market || coin;
+    const side = p.parsedOutcomeName || p.outcomeName || meta.side || meta.outcome || "";
+    return `${market} (${side})`.slice(0, 120);
+  };
+  const balances = positionsRaw
+    .map((p) => {
+      const coin = `#${String(p.outcome).slice(1)}`;
+      const total = num(p.shares) ?? 0;
+      const mark = num(p.currentPrice);
+      return { coin, total, free: total, mid: mark !== null && mark > 0 ? mark : null, title: nameOf(coin, p), expiresAt: expiry.get(describe(coin).marketId) ?? null };
+    })
+    .filter((b) => b.total > 0);
+  const orders = ordersRaw
+    .filter((o) => isOutcomeCoin(o.coin))
+    .map((o) => {
+      const price = num(o.limitPx);
+      const size = num(o.sz) ?? 0;
+      const buy = o.side === "B";
+      return { oid: Number(o.oid), coin: o.coin, title: `${buy ? "Buy" : "Sell"} ${size} ${nameOf(o.coin)}`.slice(0, 120), reservedUsd: buy && price !== null ? round6(price * size) : null };
+    });
+  return { balances, orders };
+}
+
 export async function readPortfolio(wallet, deps = {}) {
   assertWallet(wallet);
-  return withHip4(deps, async (hip4) => {
+  return withHip4(deps, async (rawHip4) => {
+    const hip4 = memoized(rawHip4);
     const inner = { ...deps, hip4 };
     const positions = await getPositions(wallet, inner);
     if (positions.length === 0 && !(await hasOutcomeHistory(wallet, inner))) return { status: "not_used", data: null };
@@ -169,7 +220,7 @@ export async function readPortfolio(wallet, deps = {}) {
     const parse = await loadParseSideCoin(inner);
     const classifyOutcome = deps.classifyOutcome ?? (await import("@outcome.xyz/hip4")).classifyOutcome;
     const { isOutcomeCoin } = outcomeCatalog([], parse);
-    const positionsRaw = await hip4.account.fetchPositions(wallet).catch(() => []);
+    const positionsRaw = (await hip4.account.fetchPositions(wallet).catch(() => [])).filter((p) => (num(p.shares) ?? 0) > 0);
     const preview = deps.preview ?? process.env.BEVO_NOTICE_PREVIEW === "1";
     const { notices, awakeUntil } = await buildNotices(wallet, hip4, {
       parse,
@@ -177,7 +228,7 @@ export async function readPortfolio(wallet, deps = {}) {
       deps: { ...inner, classifyOutcome },
       now: deps.now ?? Date.now(),
       preview,
-      positionsRaw: positionsRaw.filter((p) => (num(p.shares) ?? 0) > 0),
+      positionsRaw,
     });
     const entries = new Map();
     for (const p of positionsRaw) {
@@ -186,7 +237,9 @@ export async function readPortfolio(wallet, deps = {}) {
     }
     let closeOut = null;
     try {
-      closeOut = await (deps.readCloseOut ?? readCloseOut)(wallet, { ...(deps.info ? { info: deps.info } : {}), entries });
+      const [ordersRaw, markets] = await Promise.all([hip4.account.fetchOpenOrders(wallet), hip4.events.fetchMarkets()]);
+      const state = closeOutState({ positionsRaw, ordersRaw, markets, parse });
+      closeOut = await (deps.readCloseOut ?? toCloseOut)(state, { ...(deps.info ? { info: deps.info } : {}), entries });
     } catch (err) {
       console.error(`[outcome-xyz] closeOut unavailable: ${err?.code ?? ""} ${err?.message ?? err}`);
     }
