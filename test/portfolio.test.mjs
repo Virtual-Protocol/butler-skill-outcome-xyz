@@ -720,12 +720,6 @@ test("knownAccount: true when the vault holds the wallet's trading key, false ot
   assert.equal(await knownAccountFor(WALLET, { signerMod: { venueCredentialName: () => null, getSecret: async () => ({ status: "ok" }) } }), false);
 });
 
-test("portfolio.mjs: closeOut sits next to data and an error envelope carries knownAccount", async () => {
-  const src = readFileSync(new URL("../scripts/portfolio.mjs", import.meta.url), "utf8");
-  assert.match(src, /envelope\.closeOut = closeOut/);
-  assert.match(src, /envelope\.knownAccount = true/);
-});
-
 function countingHip4(inner) {
   const calls = [];
   const wrap = (group, name) => async (...a) => {
@@ -793,4 +787,68 @@ test("every error envelope portfolio.mjs prints has a string hint", async () => 
     const e = mapVenueError(err);
     assert.equal(typeof e.hint, "string", String(err?.message ?? err?.status));
   }
+});
+
+test("portfolioEnvelope: closeOut sits next to data, and knownAccount only rides an error envelope", async () => {
+  const { portfolioEnvelope } = await import("../scripts/lib/portfolio.mjs");
+  const info = async () => ({ levels: [[{ px: "0.49", sz: "1000" }], [{ px: "0.51", sz: "1000" }]] });
+  const done = await portfolioEnvelope(["--address", WALLET], deps(fakeHip4({ positions: [RAW_POSITIONS[0]] }), { info, readCloseOut: undefined }));
+  assert.equal(done.status, "done");
+  assert.ok(done.closeOut && !("closeOut" in done.data));
+  assert.equal(done.closeOut.positions[0].key, "spot:#291020");
+  assert.ok(!("knownAccount" in done));
+  const signerMod = { venueCredentialName: (l, w) => `${l}.${w}`, getSecret: async () => ({ status: "ok", value: "SECRET" }) };
+  const rate = Object.assign(new Error("429 rate limit"), { status: 429 });
+  const err = await portfolioEnvelope(["--address", WALLET], deps(fakeHip4({ fail: rate }), { signerMod }));
+  assert.equal(err.ok, false);
+  assert.equal(err.knownAccount, true);
+  assert.ok(!JSON.stringify(err).includes("SECRET"));
+  const unknown = await portfolioEnvelope(["--address", WALLET], deps(fakeHip4({ fail: rate }), { signerMod: { ...signerMod, getSecret: async () => ({ status: "not_found" }) } }));
+  assert.ok(!("knownAccount" in unknown));
+  const sub = await portfolioEnvelope(["balances", "--address", WALLET], deps(fakeHip4({}), { signerMod, readBalances: async () => { throw rate; } }));
+  assert.equal(sub.ok, false);
+  assert.ok(!("knownAccount" in sub));
+});
+
+test("portfolio closeOut and venue precheck agree for the same account", async () => {
+  const { portfolioEnvelope } = await import("../scripts/lib/portfolio.mjs");
+  const { closeOutToPrecheck } = await import("../scripts/lib/closeout.mjs");
+  const orders = [{ coin: "#291021", oid: 77, side: "B", limitPx: "0.4", sz: "10" }];
+  const books = { "#291020": "0.49" };
+  const venue = fakeVenueInfo({
+    balances: [{ coin: "+291020", total: "25", hold: "0" }, { coin: "+291021", total: "10", hold: "0" }],
+    orders,
+    mids: { "#291020": "0.5", "#291021": "0.25" },
+    books,
+  });
+  const pre = await precheckVenue({ address: WALLET }, { info: venue.info });
+  const bookInfo = fakeVenueInfo({ books }).info;
+  const out = await portfolioEnvelope(["--address", WALLET], deps(fakeHip4({ positions: RAW_POSITIONS, orders }), { info: bookInfo, readCloseOut: undefined }));
+  assert.equal(out.status, "done");
+  assert.deepEqual(closeOutToPrecheck(out.closeOut), pre);
+  assert.equal(pre.positions.length, 2);
+  assert.deepEqual(pre.positions.map((p) => p.closable), [true, false]);
+});
+
+test("a link install reaches every script from SKILL.md through named files", async () => {
+  const { readdirSync, existsSync, statSync } = await import("node:fs");
+  const root = new URL("..", import.meta.url).pathname;
+  const named = /(references\/[\w./-]+\.md|scripts\/[\w./-]+\.(?:md|mjs))/g;
+  const seen = new Set();
+  const queue = ["SKILL.md"];
+  while (queue.length) {
+    const path = queue.pop();
+    if (seen.has(path) || !existsSync(join(root, path))) continue;
+    seen.add(path);
+    if (path.endsWith(".md")) queue.push(...readFileSync(join(root, path), "utf8").match(named) ?? []);
+  }
+  const all = [];
+  for (const dir of ["scripts", "scripts/lib"]) {
+    for (const name of readdirSync(join(root, dir))) {
+      if (name.endsWith(".mjs") && statSync(join(root, dir, name)).isFile()) all.push(`${dir}/${name}`);
+    }
+  }
+  const unreachable = all.filter((p) => !seen.has(p));
+  assert.deepEqual(unreachable, []);
+  assert.ok(seen.has("scripts/lib/closeout.mjs") && seen.has("scripts/lib/notices.mjs") && seen.has("scripts/lib/portfolio.mjs"));
 });

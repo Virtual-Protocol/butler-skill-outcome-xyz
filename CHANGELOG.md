@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.6.0
 
 - `SKILL.md` body is now an index (about 10,300 chars): money rules and entry points stay, step detail moved to `references/steps.md`, `references/duty.md` and `references/deposit.md`.
 - Every error `portfolio.mjs` prints carries a string `hint` (`UNEXPECTED` and `BAD_ARGS` had none), as the hub validator requires.

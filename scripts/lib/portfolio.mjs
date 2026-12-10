@@ -1,6 +1,6 @@
 import { buildNotices } from "./notices.mjs";
 import { toCloseOut } from "./closeout.mjs";
-import { AGENT_KEY_LABEL, loadSigner, SkillError, createHip4, readHlBalances, outcomeCatalog, round6, num } from "./common.mjs";
+import { AGENT_KEY_LABEL, loadSigner, okEnvelope, errorEnvelope, parseArgs, SkillError, createHip4, readHlBalances, outcomeCatalog, round6, num } from "./common.mjs";
 
 export const MAX_POSITIONS = 50;
 export const MAX_ORDERS = 50;
@@ -253,8 +253,50 @@ export async function knownAccountFor(wallet, deps = {}) {
     if (typeof signerMod?.getSecret !== "function" || typeof signerMod?.venueCredentialName !== "function") return false;
     const name = signerMod.venueCredentialName(AGENT_KEY_LABEL, wallet);
     if (!name) return false;
-    return (await signerMod.getSecret(name))?.status === "ok";
+    const { status } = await signerMod.getSecret(name);
+    return status === "ok";
   } catch {
     return false;
+  }
+}
+
+const SUBCOMMANDS = new Set(["positions", "orders", "balances"]);
+const BAD_ARGS_HINT = "Pass --address <0x wallet address>, optionally after positions, orders or balances.";
+
+export async function portfolioEnvelope(argv, deps = {}) {
+  try {
+    return await portfolioBody([...argv], deps);
+  } catch (err) {
+    if (err instanceof SkillError && err.code === "BAD_ARGS" && !err.hint) err.hint = BAD_ARGS_HINT;
+    throw err;
+  }
+}
+
+async function portfolioBody(argv, deps) {
+  const sub = argv[0] && !argv[0].startsWith("-") ? argv.shift() : null;
+  if (sub && !SUBCOMMANDS.has(sub)) throw new SkillError("BAD_ARGS", `unknown subcommand ${sub}`);
+  const args = parseArgs(argv, { walletid: { type: "string" }, wallet: { type: "string" }, address: { type: "string" } });
+  const wallet = assertWallet(readAddress(args));
+  try {
+    if (sub === "positions") return okEnvelope("done", { wallet, asOf: new Date().toISOString(), positions: await getPositions(wallet, deps) });
+    if (sub === "orders") {
+      return okEnvelope("done", { wallet, asOf: new Date().toISOString(), note: "Outcome open orders only", orders: await getOpenOrders(wallet, deps) });
+    }
+    if (sub === "balances") {
+      return okEnvelope("done", { wallet, asOf: new Date().toISOString(), note: "Hyperliquid spot USDC, not part of the Outcome portfolio value", balances: await getBalances(wallet, deps) });
+    }
+    const { status, data, notices, awakeUntil, closeOut } = await readPortfolio(wallet, deps);
+    const envelope = okEnvelope(status, data);
+    if (status === "done") {
+      Object.assign(envelope, { notices, awakeUntil });
+      if (closeOut) envelope.closeOut = closeOut;
+    }
+    return envelope;
+  } catch (err) {
+    const e = mapVenueError(err);
+    if (e.code === "BAD_ARGS") throw e;
+    const envelope = errorEnvelope(e.code, e.message, { hint: e.hint });
+    if (!sub && (await knownAccountFor(wallet, deps))) envelope.knownAccount = true;
+    return envelope;
   }
 }
