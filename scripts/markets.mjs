@@ -52,6 +52,8 @@ runScript(async () => {
         const b = books[i];
         s.bestBid = num(b?.bids?.[0]?.price);
         s.bestAsk = num(b?.asks?.[0]?.price);
+        s.buyPrice = s.bestAsk;
+        s.sellPrice = s.bestBid;
         s.book = b ? { bids: b.bids.slice(0, 5), asks: b.asks.slice(0, 5) } : null;
       });
       return okEnvelope("done", { market: row });
