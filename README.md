@@ -29,7 +29,7 @@ Flow: `status` → `deposit` → `setup_agent [--rotate]` → `ensure_spot` → 
 in spot), then `revoke_agent`; reads `markets`, `account`, `portfolio`. Duty-wallet teardown: `venue`
 (`precheck` / `withdraw [--idempotency-key <key>]`), run by the Butler; withdraw answers `empty`,
 `withdrawalSent: 0` (it never transfers) and `holdUntil` (unix seconds, the latest future expiry of
-a bet kept as `position_kept`). Needs a container whose signer
+a kept bet that has not expired). Needs a container whose signer
 exports `AGENT_KEY_STORE = 'vault'` (else `SIGNER_OUTDATED`). Unit tests (no network): `npm test`.
 
 ## Notices

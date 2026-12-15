@@ -294,6 +294,7 @@ function fakeVenueSigner({ pinned = { walletId: VENUE_WALLET_ID, address: WALLET
 function fakeExchange(venue, { fill = () => "all" } = {}) {
   const calls = [];
   const orders = [];
+  const statuses = new Map();
   const target = {
     cancel: async ({ cancels }) => {
       venue.state.orders = venue.state.orders.filter((o) => !cancels.some((c) => c.o === o.oid));
@@ -304,6 +305,7 @@ function fakeExchange(venue, { fill = () => "all" } = {}) {
       orders.push(...wires);
       const w = wires[0];
       const how = fill(w);
+      statuses.set(w.c, how === "all" ? "filled" : how === "none" ? "rejected" : "canceled");
       if (how === "none") {
         const err = new Error("Order could not immediately match against any resting orders.");
         err.name = "ApiRequestError";
@@ -322,7 +324,7 @@ function fakeExchange(venue, { fill = () => "all" } = {}) {
       return t[prop];
     },
   });
-  return { exchange, calls, orders };
+  return { exchange, calls, orders, statuses };
 }
 
 const venueSdk = {
@@ -501,7 +503,7 @@ function capture(name, out) {
 
 function rememberingInfo(venue, ex) {
   return async (body) => {
-    if (body.type === "orderStatus" && ex.orders.some((w) => w.c === body.oid)) return { status: "order", order: { status: "filled" } };
+    if (body.type === "orderStatus" && ex.statuses.has(body.oid)) return { status: "order", order: { status: ex.statuses.get(body.oid) } };
     return venue.info(body);
   };
 }
@@ -548,8 +550,9 @@ test("venue withdraw --idempotency-key: accepted, invalid refused, and the cloid
   const ex = fakeExchange(venue);
   const res = await runVenue(["withdraw", "--walletid", VENUE_WALLET_ID, "--address", WALLET, "--all", "--json", "--idempotency-key", "copyexit:stop_1"], venueDeps(venue, fakeVenueSigner(), ex));
   assert.equal(res.code, 0);
-  assert.deepEqual(ex.orders.map((w) => w.c), [sellCloid(VENUE_WALLET_ID, "#291020", "copyexit:stop_1")]);
-  assert.equal(withdrawCloid(VENUE_WALLET_ID, "#291020", { idempotencyKey: "copyexit:stop_1", size: 25 }), sellCloid(VENUE_WALLET_ID, "#291020", "copyexit:stop_1"));
+  assert.deepEqual(ex.orders.map((w) => w.c), [sellCloid(VENUE_WALLET_ID, "#291020", "copyexit:stop_1|25|0")]);
+  assert.equal(withdrawCloid(VENUE_WALLET_ID, "#291020", { idempotencyKey: "copyexit:stop_1", size: 25, attempt: 0 }), sellCloid(VENUE_WALLET_ID, "#291020", "copyexit:stop_1|25|0"));
+  assert.notEqual(withdrawCloid(VENUE_WALLET_ID, "#291020", { idempotencyKey: "copyexit:stop_1", size: 25, attempt: 1 }), ex.orders[0].c);
   assert.equal(withdrawCloid(VENUE_WALLET_ID, "#291020", { size: 25, now: 1_800_000_000_000 }), sellCloid(VENUE_WALLET_ID, "#291020", runKeyFor(25, 1_800_000_000_000)));
   assert.equal(res.out.empty, true);
 
@@ -567,22 +570,66 @@ test("venue withdraw --idempotency-key: accepted, invalid refused, and the cloid
   assert.equal(ok.code, 0);
 });
 
-test("venue withdraw: a re-run under the same key places nothing it already placed", async () => {
-  const venue = fakeVenueInfo({ balances: [{ coin: "+291020", total: "25", hold: "0" }, { coin: "+291021", total: "30", hold: "0" }], books: { "#291020": "0.5", "#291021": "0.5" } });
-  const ex = fakeExchange(venue, { fill: (w) => (w.a === 1e8 + 291021 ? "none" : "half") });
+function keyedRun(balances, books) {
+  const venue = fakeVenueInfo({ balances, books });
+  let how = "all";
+  const ex = fakeExchange(venue, { fill: () => how });
   const deps = { ...venueDeps(venue, fakeVenueSigner(), ex), info: rememberingInfo(venue, ex) };
-  const first = await withdrawVenue({ walletId: VENUE_WALLET_ID, address: WALLET, mode: "all", idempotencyKey: "copyexit:s1" }, deps);
-  assert.equal(ex.orders.length, 2);
+  const run = (key = "copyexit:s1") => withdrawVenue({ walletId: VENUE_WALLET_ID, address: WALLET, mode: "all", idempotencyKey: key }, deps);
+  return { venue, ex, run, fill: (h) => (how = h) };
+}
+
+test("venue withdraw under a key: a partial fill, then a re-run sells the rest", async () => {
+  const k = keyedRun([{ coin: "+291020", total: "25", hold: "0" }], { "#291020": "0.5" });
+  k.fill("half");
+  const first = await k.run();
+  assert.deepEqual(first.moved.map((m) => m.key), ["spot:#291020"]);
   assert.equal(first.empty, false);
-  const again = await withdrawVenue({ walletId: VENUE_WALLET_ID, address: WALLET, mode: "all", idempotencyKey: "copyexit:s1" }, { ...deps, now: () => 1_800_000_900_000 });
-  assert.equal(ex.orders.length, 2);
-  assert.deepEqual(again.moved, []);
-  assert.deepEqual(again.kept.map((k) => [k.key, k.reason]), [["spot:#291020", "close_failed"], ["spot:#291021", "close_failed"]]);
-  assert.equal(again.empty, false);
-  const fresh = await withdrawVenue({ walletId: VENUE_WALLET_ID, address: WALLET, mode: "all", idempotencyKey: "copyexit:s2" }, deps);
-  assert.equal(ex.orders.length, 4);
-  assert.equal(new Set(ex.orders.map((w) => w.c)).size, 4);
-  assert.ok(fresh.moved.length >= 1);
+  k.fill("all");
+  const again = await k.run();
+  assert.deepEqual(k.ex.orders.map((w) => w.s), ["25", "13"]);
+  assert.equal(k.ex.orders[1].c, withdrawCloid(VENUE_WALLET_ID, "#291020", { idempotencyKey: "copyexit:s1", size: 13, attempt: 0 }));
+  assert.deepEqual(again.moved.map((m) => m.key), ["spot:#291020"]);
+  assert.equal(again.empty, true);
+  assert.equal(k.venue.state.balances[0].total, "0");
+});
+
+test("venue withdraw under a key: no fill, then a re-run retries with a new order id", async () => {
+  const k = keyedRun([{ coin: "+291020", total: "10", hold: "0" }], { "#291020": "0.5" });
+  k.fill("none");
+  const first = await k.run();
+  assert.deepEqual(first.kept.map((x) => x.reason), ["close_failed"]);
+  k.fill("all");
+  const again = await k.run();
+  assert.deepEqual(k.ex.orders.map((w) => w.s), ["10", "10"]);
+  assert.deepEqual(k.ex.orders.map((w) => w.c), [0, 1].map((attempt) => withdrawCloid(VENUE_WALLET_ID, "#291020", { idempotencyKey: "copyexit:s1", size: 10, attempt })));
+  assert.equal(again.empty, true);
+});
+
+test("venue withdraw under a key: a full fill, then a re-run sends nothing", async () => {
+  const k = keyedRun([{ coin: "+291020", total: "10", hold: "0" }], { "#291020": "0.5" });
+  const first = await k.run();
+  assert.equal(first.empty, true);
+  const again = await k.run();
+  assert.equal(k.ex.orders.length, 1);
+  assert.equal(again.empty, true);
+  k.venue.state.balances[0].total = "10";
+  const stale = await k.run();
+  assert.equal(k.ex.orders.length, 1);
+  assert.deepEqual(stale.kept.map((x) => [x.key, x.reason]), [["spot:#291020", "close_failed"]]);
+  const other = await k.run("copyexit:s2");
+  assert.equal(k.ex.orders.length, 2);
+  assert.equal(other.empty, true);
+});
+
+test("venue withdraw holdUntil covers every kept unexpired bet, never with empty", async () => {
+  const now = Date.parse("2026-11-01T00:00:00Z");
+  const venue = expiringInfo({ books: { "#291020": "0.49" } });
+  const out = await withdrawVenue({ walletId: VENUE_WALLET_ID, address: WALLET, mode: "all" }, { ...venueDeps(venue, fakeVenueSigner(), fakeExchange(venue)), now: () => now });
+  assert.deepEqual(out.kept.map((k) => [k.key, k.reason]), [["spot:#291021", "no_counterparty"], ["spot:#300010", "no_counterparty"]]);
+  assert.equal(out.holdUntil, Date.parse("2027-01-01T00:00:00Z") / 1000);
+  assert.equal(out.empty, false);
+  capture("kept-no-counterparty", out);
 });
 
 test("venue cloids are deterministic per wallet, coin and run", () => {

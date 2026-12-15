@@ -12,7 +12,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { VENUE_ID, closeOutToPrecheck, isExpired, markUsd, quoteBalance, readCloseOut, readOutcomeState } from "./lib/closeout.mjs";
 import {
-  assertCloidFresh,
+  isLiveOrderStatus,
   num,
   SkillError,
   classifyAgentHealth,
@@ -28,10 +28,13 @@ import {
   readStoredAgent,
   round6,
   toJson,
+  venueOrderStatus,
 } from "./lib/common.mjs";
 
 export { VENUE_ID, MAX_HELD, titleBook, readOutcomeState, markUsd } from "./lib/closeout.mjs";
 export const RUN_WINDOW_MS = 600_000;
+export const MAX_KEYED_ATTEMPTS = 20;
+const HOLD_REASONS = new Set(["position_kept", "no_counterparty", "price_too_far", "below_minimum"]);
 
 const EVM_RE = /^0x[0-9a-fA-F]{40}$/;
 const SOLANA_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -61,7 +64,7 @@ export function withdrawResult(mode, { moved = [], kept = [], holdUntil = null }
 }
 
 export function holdUntilFor(balances, kept, at) {
-  const keptKeys = new Set(kept.filter((k) => k.reason === "position_kept").map((k) => k.key));
+  const keptKeys = new Set(kept.filter((k) => HOLD_REASONS.has(k.reason)).map((k) => k.key));
   let latest = null;
   for (const b of balances) {
     if (!keptKeys.has(`spot:${b.coin}`)) continue;
@@ -86,8 +89,18 @@ export function runKeyFor(size, now = Date.now()) {
   return `${size}|${Math.floor(now / RUN_WINDOW_MS)}`;
 }
 
-export function withdrawCloid(walletId, coin, { idempotencyKey = null, size, now = Date.now() } = {}) {
-  return idempotencyKey ? sellCloid(walletId, coin, idempotencyKey) : sellCloid(walletId, coin, runKeyFor(size, now));
+export function withdrawCloid(walletId, coin, { idempotencyKey = null, size, attempt = 0, now = Date.now() } = {}) {
+  return idempotencyKey ? sellCloid(walletId, coin, `${idempotencyKey}|${size}|${attempt}`) : sellCloid(walletId, coin, runKeyFor(size, now));
+}
+
+export async function keyedCloid({ walletId, coin, idempotencyKey, size, address, info }) {
+  for (let attempt = 0; attempt < MAX_KEYED_ATTEMPTS; attempt++) {
+    const cloid = withdrawCloid(walletId, coin, { idempotencyKey, size, attempt });
+    const status = await venueOrderStatus(address, cloid, info);
+    if (!status) return { cloid };
+    if (status === "filled" || isLiveOrderStatus(status)) return { cloid: null, status };
+  }
+  return { cloid: null, status: "attempts_exhausted" };
 }
 
 export async function precheck({ address }, deps = {}) {
@@ -166,15 +179,20 @@ async function sellAll({ balances, agent, trap, exchange, address, walletId, ide
       kept.push({ key, title: b.title, valueUsd: markValue || round6(size * (q.closePrice ?? 0)), reason: q.reason });
       continue;
     }
-    const cloid = withdrawCloid(walletId, b.coin, { idempotencyKey, size, now: now() });
+    let cloid = withdrawCloid(walletId, b.coin, { size, now: now() });
     if (idempotencyKey) {
+      let picked;
       try {
-        await assertCloidFresh(address, cloid, info);
+        picked = await keyedCloid({ walletId, coin: b.coin, idempotencyKey, size, address, info });
       } catch (err) {
-        console.error(`[outcome-xyz] venue sell ${b.coin} skipped: ${err?.code ?? ""} ${err?.message ?? err}`);
+        picked = { cloid: null, status: `${err?.code ?? ""} ${err?.message ?? err}`.trim() };
+      }
+      if (!picked.cloid) {
+        console.error(`[outcome-xyz] venue sell ${b.coin} skipped: ${picked.status}`);
         kept.push({ key, title: b.title, valueUsd: markValue || round6(size * (q.closePrice ?? 0)), reason: "close_failed" });
         continue;
       }
+      cloid = picked.cloid;
     }
     const wire = outcomeOrderWire({
       assetId: assetIdOf(b.coin),
