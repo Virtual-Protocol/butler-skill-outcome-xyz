@@ -3,7 +3,7 @@
 // the signing wallet's own address (there is no destination flag): a withdraw3
 // signature from the main wallet. The trading key can never do this.
 //
-//   node withdraw.mjs --amount <usdc> | --all [--idempotency-key <key>]
+//   node withdraw.mjs --amount <usdc> | --all [--idempotency-key <key>] [--another]
 //   node withdraw.mjs --resume <key>         (after pending_owner_signature or WITHDRAW_UNKNOWN)
 //
 // status: withdraw_pending | needs_perps | pending_owner_signature
@@ -37,6 +37,7 @@ import {
   stepBudgetMs,
   savePending,
   loadPending,
+  otherWithdrawal,
   clearPending,
   rethrowWithResume,
   currentCommand,
@@ -53,7 +54,7 @@ const POLL_MS = 3_000;
 const DUPLICATE_NONCE_RE = /duplicate nonce|nonce.*(already|used)|already used.*nonce/i;
 
 runScript(async () => {
-  const args = parseArgs(process.argv.slice(2), { ...RESUME_FLAGS, amount: { type: "string" }, all: { type: "boolean" } });
+  const args = parseArgs(process.argv.slice(2), { ...RESUME_FLAGS, amount: { type: "string" }, all: { type: "boolean" }, another: { type: "boolean" } });
   const signerMod = await loadSigner();
   const key = idempotencyKeyFrom(args, SCRIPT, { isDev: Boolean(signerMod.isDev) });
   if (!args.resume) {
@@ -83,6 +84,7 @@ runScript(async () => {
     if (Boolean(args.amount) === args.all) {
       throw new SkillError("BAD_ARGS", "pass exactly one of --amount <usdc> or --all", { hint: "Check the command in SKILL.md." });
     }
+    otherWithdrawal(main, key, { another: Boolean(args.another) });
     const isDev = Boolean(signerMod.isDev);
     const requested = args.amount ? parseUsdAmount(args.amount, "amount") : null;
     if (requested !== null) assertWithdrawAmount(requested, { isDev });

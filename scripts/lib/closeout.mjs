@@ -169,9 +169,41 @@ export async function quoteBalance(b, info, { useFree = false } = {}) {
   return closeQuote(size, size > 0 ? await readBook(b.coin, info) : { bids: [], asks: [] });
 }
 
-export async function toCloseOut(state, { info = hlInfo, entries = null } = {}) {
+export const STEP_LABELS = { cancel_orders: "Cancel open orders", close_positions: "Close positions" };
+const HELD_REASONS = ["position_kept", "price_too_far", "no_counterparty"];
+
+function nowMs(now) {
+  if (typeof now === "function") return now();
+  return Number.isFinite(now) ? now : Date.now();
+}
+
+export function isExpired(expiresAt, at) {
+  const ms = Date.parse(expiresAt ?? "");
+  return Number.isFinite(ms) && ms <= at;
+}
+
+export function closeOutSteps({ positions, orders, holdUntil }, reasons) {
+  const rows = [{ key: "cancel_orders", label: STEP_LABELS.cancel_orders, state: orders.length ? "current" : "skipped", count: orders.length }];
+  const close = { key: "close_positions", label: STEP_LABELS.close_positions, count: positions.length };
+  if (positions.length === 0) {
+    rows.push({ ...close, state: "skipped" });
+    return rows;
+  }
+  close.state = orders.length ? "pending" : "current";
+  if (positions.some((p) => !p.closable)) {
+    close.reason = HELD_REASONS.find((r) => reasons.has(r)) ?? "no_counterparty";
+    close.holdUntil = holdUntil;
+  }
+  rows.push(close);
+  return rows;
+}
+
+export async function toCloseOut(state, { info = hlInfo, entries = null, now = null } = {}) {
+  const at = nowMs(now);
   const positions = [];
   const held = [];
+  const reasons = new Set();
+  let latest = null;
   for (const b of state.balances) {
     const q = await quoteBalance(b, info);
     const key = `spot:${b.coin}`;
@@ -179,6 +211,13 @@ export async function toCloseOut(state, { info = hlInfo, entries = null } = {}) 
     if (q.reason === "below_minimum") {
       held.push({ key, title: b.title, valueUsd });
       continue;
+    }
+    const expired = isExpired(b.expiresAt, at);
+    const closable = q.closable && !expired;
+    if (!closable) {
+      reasons.add(expired ? "position_kept" : q.reason);
+      const ms = Date.parse(b.expiresAt ?? "");
+      if (!expired && Number.isFinite(ms) && (latest === null || ms > Date.parse(latest))) latest = b.expiresAt;
     }
     const entry = entries?.get?.(b.coin);
     positions.push({
@@ -191,17 +230,20 @@ export async function toCloseOut(state, { info = hlInfo, entries = null } = {}) 
       closePrice: q.closePrice,
       entryPrice: entry !== undefined && entry > 0 ? entry : null,
       expiresAt: b.expiresAt ?? null,
-      closable: q.closable,
+      closable,
     });
   }
-  return {
+  const out = {
     freeUsd: 0,
     inTransitUsd: 0,
     positions: positions.slice(0, MAX_ROWS),
     orders: state.orders.slice(0, MAX_ROWS).map((o) => ({ key: `oid:${o.oid}`, title: o.title, reservedUsd: o.reservedUsd })),
     held: held.slice(0, MAX_HELD),
-    holdUntil: null,
+    holdUntil: latest,
+    moves: [],
   };
+  out.steps = closeOutSteps(out, reasons);
+  return out;
 }
 
 export async function readCloseOut(address, deps = {}) {
@@ -218,5 +260,7 @@ export function closeOutToPrecheck(closeOut) {
     positions: closeOut.positions.map((p) => ({ key: p.key, title: p.title, valueUsd: p.valueUsd, closable: p.closable })),
     orders: closeOut.orders,
     held: closeOut.held,
+    steps: closeOut.steps,
+    moves: closeOut.moves,
   };
 }

@@ -18,6 +18,7 @@ to SKILL.md's `## Procedure`. Every code a script can print, with its meaning, i
 | `INSUFFICIENT_HL_BALANCE`, `NOTHING_TO_WITHDRAW`, `INSUFFICIENT_BALANCE`, `INSUFFICIENT_SHARES` | use at most the hint's amount, or say it is empty; run status, step 4 or 2 |
 | `WITHDRAW_REFUSED`, `SIGN_TYPE_REFUSED`, `DEPOSIT_TX_FAILED` | nothing left; report the message |
 | `WITHDRAW_ALREADY_SUBMITTED`, `WITHDRAW_UNKNOWN` | sent already, never again; run status. Unknown: same command plus `--resume <key>` |
+| `WITHDRAWAL_UNFINISHED` | nothing sent; `--resume` the key it names. A second withdrawal only on the owner's ask after hearing this, with `--another` |
 | `ORDER_UNKNOWN` | run account.mjs; retry only with the SAME key |
 | `RESUME_NOT_FOUND`, `RESUME_MISMATCH`, `KEY_REUSED` | the step finished, changed or already ran; run status and account first |
 | `OWNER_DECLINED` | nothing ran; retry only on their yes, with a NEW key |
