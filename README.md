@@ -27,7 +27,9 @@ private vault (`references/credentials.md`).
 Flow: `status` → `deposit` → `setup_agent [--rotate]` → `ensure_spot` → `place_bet` /
 `cancel`; exit: `withdraw` (to the same wallet; `ensure_perps` first when the money sits
 in spot), then `revoke_agent`; reads `markets`, `account`, `portfolio`. Duty-wallet teardown: `venue`
-(`precheck` / `withdraw`), run by the Butler. Needs a container whose signer
+(`precheck` / `withdraw [--idempotency-key <key>]`), run by the Butler; withdraw answers `empty`,
+`withdrawalSent: 0` (it never transfers) and `holdUntil` (unix seconds, the latest future expiry of
+a bet kept as `position_kept`). Needs a container whose signer
 exports `AGENT_KEY_STORE = 'vault'` (else `SIGNER_OUTDATED`). Unit tests (no network): `npm test`.
 
 ## Notices
@@ -69,9 +71,9 @@ settlement as a notice.
 
 ## Publishing notes
 
-- The hub publishes `SKILL.md` and `references/**/*.md`; publishing `scripts/**/*.mjs` and
-  the root package files needs the hub and container rule change described in the
-  workspace plan (`docs/plans/skill-driven-dapp-refactor.md` §2.5).
+- The hub publishes `SKILL.md`, `references/**/*.md`, `scripts/**/*.mjs` and the root
+  `package.json` / `package-lock.json` (butler-skills `SKILL_STANDARD.md`); `README.md`,
+  `CHANGELOG.md`, `test/` and `dev/` stay in the repo.
 - Validate with `python3 <butler-skills>/scripts/validate.py --standalone <a copy without node_modules>`.
 - Bump `version` and add a `CHANGELOG.md` entry for every change, and bump the `ref` in
   `butler-skills/skills.json` in the same change-set.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.8.0
+
+- `venue.mjs withdraw` takes `--idempotency-key <key>` (`^[A-Za-z0-9:_-]{1,96}$`, else refused). Under a key every sell's client id comes from the key, and a re-run under the same key sends no order the earlier run already sent (that bet is kept as `close_failed`). Without a key, behaviour is unchanged.
+- Every withdraw answer carries `empty` (true only when nothing is kept or pending), `withdrawalSent: 0` (the cash stays in the Hyperliquid account) and `holdUntil` (unix seconds, the latest future expiry among bets kept as `position_kept`; null otherwise and always null with `empty: true`).
+
 ## 2.7.0
 
 - `closeOut` and `venue.mjs precheck` carry `steps`: `cancel_orders` (current with open orders), then `close_positions` (pending behind open orders, else current; with the reason and `holdUntil` when a bet cannot be sold yet). No `withdraw` row: the teardown never transfers.

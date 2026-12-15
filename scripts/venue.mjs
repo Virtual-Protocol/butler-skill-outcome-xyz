@@ -3,7 +3,7 @@
 //
 //   node venue.mjs precheck --walletid <id> --address <0x...> [--json]
 //       read-only, by --address; no signer, no installed package
-//   node venue.mjs withdraw --walletid <id> --address <0x...> (--all|--cash) [--json]
+//   node venue.mjs withdraw --walletid <id> --address <0x...> (--all|--cash) [--json] [--idempotency-key <key>]
 //       AGENT-SIGNED, only as the wallet the Butler pinned; --cash cancels open Outcome orders,
 //       --all also sells each Outcome bet that is within the close rule, with one bounded FAK order.
 //       Never transfers: the cash stays in the Hyperliquid account.
@@ -12,6 +12,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { VENUE_ID, closeOutToPrecheck, isExpired, markUsd, quoteBalance, readCloseOut, readOutcomeState } from "./lib/closeout.mjs";
 import {
+  assertCloidFresh,
   num,
   SkillError,
   classifyAgentHealth,
@@ -34,12 +35,14 @@ export const RUN_WINDOW_MS = 600_000;
 
 const EVM_RE = /^0x[0-9a-fA-F]{40}$/;
 const SOLANA_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+export const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9:_-]{1,96}$/;
 const ARG_SPEC = {
   walletid: { type: "string" },
   address: { type: "string" },
   json: { type: "boolean" },
   all: { type: "boolean" },
   cash: { type: "boolean" },
+  "idempotency-key": { type: "string" },
 };
 
 
@@ -51,8 +54,21 @@ export function unreadablePrecheck(reason) {
   return { ...emptyPrecheck(), readable: false, reason: String(reason ?? "unreadable").slice(0, 200) };
 }
 
-export function withdrawResult(mode, { moved = [], kept = [] } = {}) {
-  return { venue: VENUE_ID, mode, moved, pending: [], kept };
+export function withdrawResult(mode, { moved = [], kept = [], holdUntil = null } = {}) {
+  const pending = [];
+  const empty = kept.length === 0 && pending.length === 0;
+  return { venue: VENUE_ID, mode, moved, pending, kept, empty, withdrawalSent: 0, holdUntil: empty ? null : holdUntil };
+}
+
+export function holdUntilFor(balances, kept, at) {
+  const keptKeys = new Set(kept.filter((k) => k.reason === "position_kept").map((k) => k.key));
+  let latest = null;
+  for (const b of balances) {
+    if (!keptKeys.has(`spot:${b.coin}`)) continue;
+    const ms = Date.parse(b.expiresAt ?? "");
+    if (Number.isFinite(ms) && ms > at && (latest === null || ms > latest)) latest = ms;
+  }
+  return latest === null ? null : Math.ceil(latest / 1000);
 }
 
 export function addressKind(address) {
@@ -68,6 +84,10 @@ export function sellCloid(walletId, coin, runKey) {
 
 export function runKeyFor(size, now = Date.now()) {
   return `${size}|${Math.floor(now / RUN_WINDOW_MS)}`;
+}
+
+export function withdrawCloid(walletId, coin, { idempotencyKey = null, size, now = Date.now() } = {}) {
+  return idempotencyKey ? sellCloid(walletId, coin, idempotencyKey) : sellCloid(walletId, coin, runKeyFor(size, now));
 }
 
 export async function precheck({ address }, deps = {}) {
@@ -129,7 +149,7 @@ async function cancelOrders(exchange, orders, assetIdOf) {
   return { moved, kept };
 }
 
-async function sellAll({ balances, agent, trap, exchange, address, walletId, info, assetIdOf, formatPrice, now }) {
+async function sellAll({ balances, agent, trap, exchange, address, walletId, idempotencyKey, info, assetIdOf, formatPrice, now }) {
   const moved = [];
   const kept = [];
   for (const b of balances) {
@@ -146,13 +166,23 @@ async function sellAll({ balances, agent, trap, exchange, address, walletId, inf
       kept.push({ key, title: b.title, valueUsd: markValue || round6(size * (q.closePrice ?? 0)), reason: q.reason });
       continue;
     }
+    const cloid = withdrawCloid(walletId, b.coin, { idempotencyKey, size, now: now() });
+    if (idempotencyKey) {
+      try {
+        await assertCloidFresh(address, cloid, info);
+      } catch (err) {
+        console.error(`[outcome-xyz] venue sell ${b.coin} skipped: ${err?.code ?? ""} ${err?.message ?? err}`);
+        kept.push({ key, title: b.title, valueUsd: markValue || round6(size * (q.closePrice ?? 0)), reason: "close_failed" });
+        continue;
+      }
+    }
     const wire = outcomeOrderWire({
       assetId: assetIdOf(b.coin),
       side: "sell",
       price: formatPrice(price.toFixed(5)),
       size,
       tif: "FAK",
-      cloid: sellCloid(walletId, b.coin, runKeyFor(size, now())),
+      cloid,
     });
     let filled = 0;
     try {
@@ -179,7 +209,7 @@ async function sdkHelpers() {
   };
 }
 
-export async function withdraw({ walletId, address, mode }, deps = {}) {
+export async function withdraw({ walletId, address, mode, idempotencyKey = null }, deps = {}) {
   const info = deps.info ?? hlInfo;
   const now = deps.now ?? Date.now;
   const kind = addressKind(address);
@@ -206,7 +236,8 @@ export async function withdraw({ walletId, address, mode }, deps = {}) {
   }
   if (!state) return withdrawResult(mode, { kept: [{ key: "venue", title: "Outcome", valueUsd: 0, reason: "unreadable" }] });
   if (state.orders.length === 0 && (mode === "cash" || state.balances.length === 0)) {
-    return withdrawResult(mode, { kept: mode === "cash" ? keptEverything(state, "position_kept") : [] });
+    const kept = mode === "cash" ? keptEverything(state, "position_kept") : [];
+    return withdrawResult(mode, { kept, holdUntil: holdUntilFor(state.balances, kept, now()) });
   }
 
   let agent = null;
@@ -223,7 +254,8 @@ export async function withdraw({ walletId, address, mode }, deps = {}) {
   const cancelled = await cancelOrders(exchange, state.orders, assetIdOf);
   if (mode === "cash") {
     const positions = state.balances.map((b) => ({ key: `spot:${b.coin}`, title: b.title, valueUsd: markUsd(b) ?? 0, reason: "position_kept" }));
-    return withdrawResult(mode, { moved: cancelled.moved, kept: [...cancelled.kept, ...positions] });
+    const kept = [...cancelled.kept, ...positions];
+    return withdrawResult(mode, { moved: cancelled.moved, kept, holdUntil: holdUntilFor(state.balances, kept, now()) });
   }
   let balances = state.balances;
   if (state.orders.length > 0) {
@@ -233,8 +265,9 @@ export async function withdraw({ walletId, address, mode }, deps = {}) {
       balances = state.balances;
     }
   }
-  const sold = await sellAll({ balances, agent, trap, exchange, address, walletId, info, assetIdOf, formatPrice, now });
-  return withdrawResult(mode, { moved: [...cancelled.moved, ...sold.moved], kept: [...cancelled.kept, ...sold.kept] });
+  const sold = await sellAll({ balances, agent, trap, exchange, address, walletId, idempotencyKey, info, assetIdOf, formatPrice, now });
+  const kept = [...cancelled.kept, ...sold.kept];
+  return withdrawResult(mode, { moved: [...cancelled.moved, ...sold.moved], kept, holdUntil: holdUntilFor(balances, kept, now()) });
 }
 
 export async function runVenue(argv, deps = {}) {
@@ -249,6 +282,9 @@ export async function runVenue(argv, deps = {}) {
     if (sub === "precheck" && (args.all || args.cash)) throw new SkillError("BAD_ARGS", "precheck takes no --all or --cash");
     if (sub === "withdraw" && args.all === args.cash) throw new SkillError("BAD_ARGS", "withdraw needs exactly one of --all or --cash");
     if (sub === "withdraw" && !args.walletid) throw new SkillError("BAD_ARGS", "--walletid is required");
+    if (args["idempotency-key"] !== undefined && !IDEMPOTENCY_KEY_RE.test(args["idempotency-key"])) {
+      throw new SkillError("BAD_ARGS", "--idempotency-key must match ^[A-Za-z0-9:_-]{1,96}$");
+    }
   } catch (err) {
     const reason = String(err?.message ?? err);
     if (sub === "precheck") return { code: 2, out: unreadablePrecheck(reason) };
@@ -256,7 +292,7 @@ export async function runVenue(argv, deps = {}) {
   }
   if (sub === "precheck") return { code: 0, out: await precheck({ address: args.address }, deps) };
   const mode = args.all ? "all" : "cash";
-  return { code: 0, out: await withdraw({ walletId: args.walletid, address: args.address, mode }, deps) };
+  return { code: 0, out: await withdraw({ walletId: args.walletid, address: args.address, mode, idempotencyKey: args["idempotency-key"] ?? null }, deps) };
 }
 
 function invokedDirectly() {
