@@ -71,6 +71,14 @@ function fakeHip4({ positions = [], orders = [], fills = [], markets = MARKETS, 
 
 const deps = (hip4, extra = {}) => ({ hip4, parseSideCoin, readHistoricalOrders: async () => [], readCloseOut: async () => null, preview: false, ...extra });
 
+function positionLines(paid, payout, expires) {
+  return [
+    { key: "paid", label: "Paid", kind: "usd", value: paid, show: "card" },
+    { key: "payout", label: "Pays if it wins", kind: "usd", value: payout, show: "card", l10n: { ko: "적중 시 지급액", zh: "若赢可得" } },
+    { key: "expires", label: "Expires", kind: "time", value: expires, show: "card" },
+  ];
+}
+
 function assertCaps(p) {
   assert.equal(p.currency, "USD");
   assert.ok(p.valueUsd >= 0);
@@ -101,6 +109,7 @@ test("fixture bets map to the exact portfolio/v1 output", async () => {
         markPrice: 0.5,
         valueUsd: 12.5,
         pnlUsd: 1.25,
+        lines: positionLines(11.25, 25, null),
         details: [
           { label: "Coin", value: "#291020" },
           { label: "Pays if it wins (USD)", value: "25" },
@@ -117,6 +126,7 @@ test("fixture bets map to the exact portfolio/v1 output", async () => {
         markPrice: 0.25,
         valueUsd: 2.5,
         pnlUsd: null,
+        lines: positionLines(null, 10, null),
         details: [
           { label: "Coin", value: "#291021" },
           { label: "Pays if it wins (USD)", value: "10" },
@@ -669,7 +679,7 @@ test("closeOut carries the contract shape and precheck prints the same numbers",
     info: venue.info,
     entries: new Map([["#291020", 0.45]]),
   });
-  assert.deepEqual(Object.keys(co), ["freeUsd", "inTransitUsd", "positions", "orders", "held", "holdUntil"]);
+  assert.deepEqual(Object.keys(co), ["freeUsd", "inTransitUsd", "positions", "orders", "held", "holdUntil", "moves", "steps"]);
   assert.equal(co.freeUsd, 0);
   assert.equal(co.inTransitUsd, 0);
   assert.equal(co.holdUntil, null);
@@ -686,6 +696,110 @@ test("closeOut carries the contract shape and precheck prints the same numbers",
   assert.deepEqual(pre.positions, co.positions.map((p) => ({ key: p.key, title: p.title, valueUsd: p.valueUsd, closable: p.closable })));
   assert.deepEqual(pre.orders, co.orders);
   assert.deepEqual(pre.held, co.held);
+  assert.deepEqual(pre.steps, co.steps);
+  assert.deepEqual(pre.moves, []);
+});
+
+const EXPIRING_META = {
+  outcomes: [
+    { outcome: 29102, name: "Bulgaria v Iceland", description: "perp:BTC|expiry:20270101-0000", sideSpecs: [{ name: "Yes" }, { name: "No" }] },
+    { outcome: 30001, name: "BTC up", description: "perp:BTC|expiry:20261201-0600", sideSpecs: [{ name: "Yes" }, { name: "No" }] },
+  ],
+};
+
+function expiringInfo({ books = {}, orders = [] } = {}) {
+  const venue = fakeVenueInfo({
+    balances: [{ coin: "+291020", total: "25", hold: "0" }, { coin: "+291021", total: "30", hold: "0" }, { coin: "+300010", total: "40", hold: "0" }],
+    mids: { "#291020": "0.5", "#291021": "0.5", "#300010": "0.5" },
+    orders,
+    books,
+  });
+  const info = async (body) => (body.type === "outcomeMeta" ? EXPIRING_META : body.type === "outcomeTemplates" ? [] : venue.info(body));
+  return { ...venue, info };
+}
+
+const AFTER_EXPIRY = Date.parse("2026-12-15T00:00:00Z");
+
+test("closeOut steps: skipped with nothing to do, moves empty and summing to inTransitUsd", async () => {
+  const empty = await toCloseOut({ balances: [], orders: [] }, { info: async () => ({ levels: [[], []] }) });
+  assert.deepEqual(empty.steps, [
+    { key: "cancel_orders", label: "Cancel open orders", state: "skipped", count: 0 },
+    { key: "close_positions", label: "Close positions", state: "skipped", count: 0 },
+  ]);
+  assert.deepEqual(empty.moves, []);
+  assert.equal(empty.inTransitUsd, empty.moves.reduce((sum, m) => sum + (m.deliveredAt ? 0 : m.usd), 0));
+  assert.equal(empty.holdUntil, null);
+  assert.ok(!empty.steps.some((s) => s.key === "withdraw"));
+});
+
+test("closeOut steps: orders first, then positions pending; closable positions carry no reason", async () => {
+  const venue = expiringInfo({ books: { "#291020": "0.49", "#291021": "0.49" }, orders: [{ coin: "#291021", oid: 77, side: "B", limitPx: "0.4", sz: "10" }] });
+  const { readCloseOut } = await import("../scripts/lib/closeout.mjs");
+  const co = await readCloseOut(WALLET, { info: venue.info, now: Date.parse("2026-11-01T00:00:00Z") });
+  assert.deepEqual(co.steps.map((s) => [s.key, s.state, s.count]), [["cancel_orders", "current", 1], ["close_positions", "pending", 3]]);
+  assert.equal(co.positions.find((p) => p.key === "spot:#300010").closable, false);
+  assert.equal(co.steps[1].reason, "no_counterparty");
+  assert.equal(co.holdUntil, "2026-12-01T06:00:00+00:00");
+  assert.equal(co.steps[1].holdUntil, co.holdUntil);
+  const sellable = expiringInfo({ books: { "#291020": "0.49", "#291021": "0.49", "#300010": "0.49" } });
+  const all = await readCloseOut(WALLET, { info: sellable.info, now: Date.parse("2026-11-01T00:00:00Z") });
+  assert.deepEqual(all.steps[1], { key: "close_positions", label: "Close positions", state: "current", count: 3 });
+  assert.equal(all.holdUntil, null);
+});
+
+test("an expired bet awaiting its payout is not closable, steps say position_kept, holdUntil skips it", async () => {
+  const venue = expiringInfo({ books: { "#291020": "0.49", "#300010": "0.49" } });
+  const { readCloseOut } = await import("../scripts/lib/closeout.mjs");
+  const co = await readCloseOut(WALLET, { info: venue.info, now: AFTER_EXPIRY });
+  const byKey = Object.fromEntries(co.positions.map((p) => [p.key, p]));
+  assert.equal(byKey["spot:#300010"].expiresAt, "2026-12-01T06:00:00+00:00");
+  assert.equal(byKey["spot:#300010"].closable, false);
+  assert.equal(byKey["spot:#291020"].closable, true);
+  assert.equal(byKey["spot:#291021"].closable, false);
+  assert.equal(co.holdUntil, "2027-01-01T00:00:00+00:00");
+  assert.equal(co.steps[1].reason, "position_kept");
+  assert.equal(co.steps[1].holdUntil, "2027-01-01T00:00:00+00:00");
+  const onlyExpired = await toCloseOut(
+    { balances: [{ coin: "#300010", total: 40, free: 40, mid: 0.5, title: "BTC up (Yes)", expiresAt: "2026-12-01T06:00:00+00:00" }], orders: [] },
+    { info: venue.info, now: () => AFTER_EXPIRY },
+  );
+  assert.equal(onlyExpired.holdUntil, null);
+  assert.deepEqual(onlyExpired.steps[1], { key: "close_positions", label: "Close positions", state: "current", count: 1, reason: "position_kept", holdUntil: null });
+});
+
+test("venue withdraw --all keeps an expired bet as position_kept and never sells it", async () => {
+  const venue = expiringInfo({ books: { "#291020": "0.49", "#291021": "0.49", "#300010": "0.49" } });
+  const signer = fakeVenueSigner();
+  const ex = fakeExchange(venue);
+  const out = await withdrawVenue({ walletId: VENUE_WALLET_ID, address: WALLET, mode: "all" }, { ...venueDeps(venue, signer, ex), now: () => AFTER_EXPIRY });
+  assert.deepEqual(out.kept, [{ key: "spot:#300010", title: "BTC up (Yes)", valueUsd: 20, reason: "position_kept" }]);
+  assert.deepEqual(ex.orders.map((w) => w.a).sort(), [1e8 + 291020, 1e8 + 291021]);
+});
+
+test("position lines: paid is cost × shares, payout and expires, and they add up to valueUsd", async () => {
+  const expiry = Date.parse("2026-12-20T12:00:00Z");
+  const positions = await getPositions(WALLET, deps(fakeHip4({ positions: RAW_POSITIONS, markets: [{ ...MARKETS[0], expiry }] })));
+  assert.deepEqual(positions[0].lines, positionLines(11.25, 25, "2026-12-20T12:00:00.000Z"));
+  assert.deepEqual(positions[1].lines, positionLines(null, 10, "2026-12-20T12:00:00.000Z"));
+  const out = toPortfolio({ wallet: WALLET, positions, asOf: ASOF });
+  const cash = 0;
+  const sum = out.positions.reduce((s, p) => s + p.valueUsd, cash);
+  assert.ok(Math.abs(out.valueUsd - sum) <= Math.max(0.05, out.valueUsd * 0.001));
+  for (const p of out.positions) {
+    assert.ok(p.lines.length <= 8);
+    assert.equal(new Set(p.lines.map((l) => l.key)).size, p.lines.length);
+    for (const l of p.lines) assert.match(l.key, /^[a-z][a-z0-9_]*$/);
+  }
+});
+
+test("position lines still come when the markets read fails but names are present", async () => {
+  const hip4 = fakeHip4({ positions: RAW_POSITIONS });
+  hip4.events.fetchMarkets = async () => {
+    throw new Error("down");
+  };
+  const positions = await getPositions(WALLET, deps(hip4));
+  assert.equal(positions[0].lines[2].value, null);
+  assert.equal(positions[0].lines[0].value, 11.25);
 });
 
 test("closeOut expiresAt comes from the market description, with an offset", async () => {

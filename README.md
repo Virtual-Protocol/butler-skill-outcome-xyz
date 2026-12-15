@@ -47,14 +47,25 @@ are never notices: they are the chat reply or need nothing from the owner.
 
 ## Money in transit
 
-Outcome lives inside the wallet's Hyperliquid account, so the skill itself leaves nothing in transit:
-a bet buy or sell settles in the same call, and orders only reserve cash inside that account. The
-skill reports `inTransitUsd: 0` and `freeUsd: 0`; the cash and any Arbitrum deposit or withdrawal in
-flight belong to the Hyperliquid read in bevo-server. Deposits made with `deposit.mjs` take about a
-minute to credit and are tracked by that script's own `deposit_pending` status, not by `portfolio` or
-`venue`. A market that has ended pays out at settlement; the shares stay in `closeOut.positions` with
-their `expiresAt` until Hyperliquid credits the payout, and `portfolio.mjs` shows the settlement as a
-notice.
+| Flow | Sent by | Normally takes | How the skill knows it landed |
+| --- | --- | --- | --- |
+| Deposit by `acp` (USDC from any chain of the wallet to Hyperliquid) | `acp trade ... --chain-out 1337` in `bet.mjs`, run by a chat bet and by the outcome-bet duty's own run (`duty.py` calls `bet.mjs`); the same command is only suggested by `status.mjs` for the owner | 1-2 minutes; acp credits about the amount minus 0.2 USDC | It does not track the transfer: `bet.mjs` returns `depositing` and each rerun reads `status.mjs` until Hyperliquid shows the cash. In flight it is counted nowhere: this skill reports `inTransitUsd: 0` and bevo-server's Hyperliquid read shows only balances already credited |
+| Deposit by `deposit.mjs` (Arbitrum USDC to Hyperliquid Bridge2) | `deposit.mjs`, signed by the owner's main wallet (a card); never run by a duty | About 1 minute | `deposit.mjs` polls Hyperliquid's ledger and balance for 40 s, else returns `deposit_pending`; `--resume <key>` re-checks and never sends twice. In flight it is counted only by that status, not by `inTransitUsd` or bevo-server |
+| Withdrawal (Hyperliquid to the wallet's own Arbitrum address) | `withdraw.mjs` (`withdraw3`), signed by the owner's main wallet (a card); never run by a duty | About 5 minutes; a 1 USDC fee is taken | `withdraw.mjs` waits 15 s for Hyperliquid's ledger entry and returns `withdraw_pending` with `hlConfirmed`; `--resume <key>` re-checks. A new key is refused while another saved withdrawal of the wallet has not finished (`--another` overrides). Arrival on Arbitrum is not checked; the amount is counted nowhere in flight |
+| Spot and perps move inside the account | `ensure_spot.mjs` (run by `bet.mjs`, so by a duty's own run) and `ensure_perps.mjs` (chat, before a withdrawal), agent-key `agentSendAsset` | Instant, one account | The call returns after Hyperliquid accepts it and `ensure_perps.mjs` re-reads the balances; nothing leaves the account, so no in-flight amount |
+| Teardown withdraw (`venue.mjs withdraw`) | none: it only cancels open orders and sells shares, and never transfers; the cash stays in the account | none | Not applicable |
+
+Outcome lives inside the wallet's Hyperliquid account, so a bet buy or sell settles in the same call and
+orders only reserve cash inside that account. Deposits and withdrawals move Hyperliquid's cash, which
+bevo-server reads as Hyperliquid's own row, so `closeOut` (and precheck) report `moves: []`,
+`inTransitUsd: 0` and `freeUsd: 0`; the skill never counts a deposit or withdrawal in flight.
+
+`closeOut.steps` lists what `venue.mjs withdraw --all` still has to do: `cancel_orders`, then
+`close_positions` (no `withdraw` row: the teardown never transfers). A market that has ended pays out at
+settlement; its shares stay in `closeOut.positions` with their `expiresAt`, `closable: false`, until
+Hyperliquid credits the payout, and the teardown keeps them as `position_kept`. `holdUntil` is the latest
+expiry among bets the close rule cannot sell yet that have not expired. `portfolio.mjs` shows the
+settlement as a notice.
 
 ## Publishing notes
 

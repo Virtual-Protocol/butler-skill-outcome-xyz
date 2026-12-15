@@ -996,6 +996,39 @@ export function loadPending(key, script) {
   return rec;
 }
 
+export const WITHDRAW_OPEN_MS = 2 * 86_400_000;
+
+export function otherWithdrawal(main, key, { another = false, now = Date.now(), dir = pendingDir() } = {}) {
+  if (another) return;
+  let names;
+  try {
+    names = readdirSync(dir).filter((n) => n.endsWith(".json"));
+  } catch {
+    return;
+  }
+  const open = [];
+  for (const name of names) {
+    let rec;
+    try {
+      rec = JSON.parse(readFileSync(join(dir, name), "utf8"));
+    } catch {
+      continue;
+    }
+    if (rec?.script !== "withdraw" || rec.key === key) continue;
+    if (String(rec.mainWallet ?? "").toLowerCase() !== String(main ?? "").toLowerCase()) continue;
+    const at = Number(rec.time);
+    if (!Number.isFinite(at) || now - at > WITHDRAW_OPEN_MS) continue;
+    open.push(rec);
+  }
+  if (open.length === 0) return;
+  open.sort((a, b) => Number(a.time) - Number(b.time));
+  const said = open.map((r) => `${r.amount} USDC at ${new Date(Number(r.time)).toISOString().slice(0, 16).replace("T", " ")} UTC (key ${r.key})`).join("; ");
+  throw new SkillError("WITHDRAWAL_UNFINISHED", `An earlier withdrawal of this wallet has not finished: ${said}. Nothing new was sent.`, {
+    hint: `Run withdraw.mjs --resume ${open[0].key} to finish it or see how it ended. A second withdrawal only on your owner's own ask after hearing this, with --another.`,
+    data: { unfinished: open.map((r) => ({ key: r.key, amountUsdc: r.amount, startedAt: new Date(Number(r.time)).toISOString() })) },
+  });
+}
+
 export function clearPending(key) {
   const path = pendingPath(key);
   if (existsSync(path)) unlinkSync(path);
@@ -1278,15 +1311,17 @@ export async function createHip4() {
 export function outcomeCatalog(markets, parseSideCoin) {
   const byCoin = new Map();
   for (const m of Array.isArray(markets) ? markets : []) {
+    const ms = Number(m.expiry);
+    const expiresAt = Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : null;
     m.sides.forEach((s, i) =>
-      byCoin.set(s.coin, { marketId: String(m.outcomeId), market: m.parsedName ?? m.name, question: m.parsedQuestionName ?? null, outcome: i === 0 ? "YES" : "NO", side: s.parsedName ?? s.name }),
+      byCoin.set(s.coin, { marketId: String(m.outcomeId), market: m.parsedName ?? m.name, question: m.parsedQuestionName ?? null, outcome: i === 0 ? "YES" : "NO", side: s.parsedName ?? s.name, expiresAt }),
     );
   }
   const isOutcomeCoin = (coin) => /^[#+]\d+$/.test(coin ?? "") && parseSideCoin(coin) !== null;
   const describe = (coin) => {
     const p = parseSideCoin(coin);
     const hash = `#${coin.slice(1)}`;
-    return byCoin.get(hash) ?? { marketId: p ? String(p.outcomeId) : null, market: null, outcome: p?.sideIndex === 0 ? "YES" : "NO", side: null };
+    return byCoin.get(hash) ?? { marketId: p ? String(p.outcomeId) : null, market: null, outcome: p?.sideIndex === 0 ? "YES" : "NO", side: null, expiresAt: null };
   };
   return { byCoin, isOutcomeCoin, describe };
 }

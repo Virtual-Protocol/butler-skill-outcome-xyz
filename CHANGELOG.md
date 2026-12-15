@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.7.0
+
+- `closeOut` and `venue.mjs precheck` carry `steps`: `cancel_orders` (current with open orders), then `close_positions` (pending behind open orders, else current; with the reason and `holdUntil` when a bet cannot be sold yet). No `withdraw` row: the teardown never transfers.
+- `closeOut` and precheck carry `moves: []` explicitly: Outcome lives inside the Hyperliquid account, so deposits and withdrawals are Hyperliquid's cash, never this venue's money in transit.
+- `holdUntil` is the latest expiry among bets the close rule cannot sell yet that have not expired (it was always null).
+- A bet past its market's expiry waits for its payout: `closeOut` marks it `closable: false`, and `venue.mjs withdraw --all` keeps it as `position_kept` instead of `no_counterparty`, with no sell attempt.
+- Each portfolio position carries display `lines`: `paid` (average cost × shares), `payout` ("Pays if it wins", with Korean and Chinese labels) and `expires`. No summary. `details` stays.
+- `withdraw.mjs` refuses a new key with `WITHDRAWAL_UNFINISHED` while another saved withdrawal of the same wallet from the last 2 days has not finished, naming its key, amount and time; nothing is signed or sent. `--another` skips the check, only on the owner's own ask after hearing it.
+
 ## 2.6.0
 
 - `SKILL.md` body is now an index (about 10,300 chars): money rules and entry points stay, step detail moved to `references/steps.md`, `references/duty.md` and `references/deposit.md`.

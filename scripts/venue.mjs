@@ -10,7 +10,7 @@
 
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { VENUE_ID, closeOutToPrecheck, markUsd, quoteBalance, readCloseOut, readOutcomeState } from "./lib/closeout.mjs";
+import { VENUE_ID, closeOutToPrecheck, isExpired, markUsd, quoteBalance, readCloseOut, readOutcomeState } from "./lib/closeout.mjs";
 import {
   num,
   SkillError,
@@ -135,6 +135,10 @@ async function sellAll({ balances, agent, trap, exchange, address, walletId, inf
   for (const b of balances) {
     const key = `spot:${b.coin}`;
     const markValue = markUsd(b) ?? 0;
+    if (isExpired(b.expiresAt, now())) {
+      kept.push({ key, title: b.title, valueUsd: markValue, reason: "position_kept" });
+      continue;
+    }
     const q = await quoteBalance(b, info, { useFree: true });
     const { size } = q;
     const price = q.limitPrice;

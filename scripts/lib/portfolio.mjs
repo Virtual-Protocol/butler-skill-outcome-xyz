@@ -53,6 +53,15 @@ async function catalogFor(hip4, deps) {
   return outcomeCatalog(markets, parseSideCoin);
 }
 
+const PAYOUT_L10N = { ko: "적중 시 지급액", zh: "若赢可得" };
+
+function line(key, label, kind, value) {
+  return { key, label, kind, value, show: "card" };
+}
+
+function cents(value) {
+  return Math.round(Math.max(value, 0) * 100) / 100;
+}
 
 export function toPosition(p, describe) {
   const size = num(p.shares) ?? 0;
@@ -65,6 +74,11 @@ export function toPosition(p, describe) {
   const details = [{ label: "Coin", value: coin }];
   const payout = num(p.potentialPayout);
   if (payout !== null) details.push({ label: "Pays if it wins (USD)", value: String(payout) });
+  const lines = [
+    line("paid", "Paid", "usd", entryPrice !== null ? cents(entryPrice * size) : null),
+    { ...line("payout", "Pays if it wins", "usd", payout !== null ? cents(payout) : null), l10n: PAYOUT_L10N },
+    line("expires", "Expires", "time", meta.expiresAt ?? null),
+  ];
   return {
     id: coin,
     market: String(p.parsedMarketQuestion || p.marketQuestion || meta.market || p.parsedEventTitle || p.eventTitle || coin),
@@ -76,6 +90,7 @@ export function toPosition(p, describe) {
     markPrice,
     valueUsd: markPrice !== null ? round6(size * markPrice) : null,
     pnlUsd: entryPrice !== null && markPrice !== null ? round6((markPrice - entryPrice) * size) : null,
+    lines,
     details,
   };
 }
@@ -86,7 +101,15 @@ export async function getPositions(wallet, deps = {}) {
     const raw = await hip4.account.fetchPositions(wallet);
     const held = raw.filter((p) => (num(p.shares) ?? 0) > 0);
     const needsNames = held.some((p) => !(p.parsedMarketQuestion || p.marketQuestion));
-    const { describe } = needsNames ? await catalogFor(hip4, deps) : outcomeCatalog([], await loadParseSideCoin(deps));
+    let catalog = null;
+    if (held.length > 0) {
+      try {
+        catalog = await catalogFor(hip4, deps);
+      } catch (err) {
+        if (needsNames) throw err;
+      }
+    }
+    const { describe } = catalog ?? outcomeCatalog([], await loadParseSideCoin(deps));
     return held.map((p) => toPosition(p, describe));
   });
 }
@@ -235,15 +258,15 @@ export async function readPortfolio(wallet, deps = {}) {
       const avg = num(p.avgCost);
       if (avg !== null && avg > 0) entries.set(`#${String(p.outcome).slice(1)}`, avg);
     }
-    let closeOut = null;
+    let view = null;
     try {
       const [ordersRaw, markets] = await Promise.all([hip4.account.fetchOpenOrders(wallet), hip4.events.fetchMarkets()]);
       const state = closeOutState({ positionsRaw, ordersRaw, markets, parse });
-      closeOut = await (deps.readCloseOut ?? toCloseOut)(state, { ...(deps.info ? { info: deps.info } : {}), entries });
+      view = await (deps.readCloseOut ?? toCloseOut)(state, { ...(deps.info ? { info: deps.info } : {}), entries });
     } catch (err) {
       console.error(`[outcome-xyz] closeOut unavailable: ${err?.code ?? ""} ${err?.message ?? err}`);
     }
-    return { status: "done", data, notices, awakeUntil, closeOut };
+    return { status: "done", data, notices, awakeUntil, closeOut: view };
   });
 }
 

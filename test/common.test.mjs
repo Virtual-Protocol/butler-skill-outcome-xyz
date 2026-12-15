@@ -44,6 +44,8 @@ import {
   loadPending,
   clearPending,
   pendingDir,
+  otherWithdrawal,
+  WITHDRAW_OPEN_MS,
   rethrowWithResume,
   SCRIPTS_DIR,
   SKILL_ROOT,
@@ -279,6 +281,49 @@ test("pending store under $HOME/.cache/outcome-xyz/pending (duty HOME respected)
   } finally {
     process.env.HOME = prev;
   }
+});
+
+test("withdrawal guard: a new key is refused while another saved withdrawal of the wallet is unfinished and recent", () => {
+  const prev = process.env.HOME;
+  process.env.HOME = mkdtempSync(join(tmpdir(), "pm-home-"));
+  const main = "0x3333333333333333333333333333333333333333";
+  const now = Date.parse("2026-12-15T10:00:00Z");
+  try {
+    otherWithdrawal(main, "pm-wd-new", { now });
+    savePending("pm-wd-old", { script: "withdraw", mainWallet: main.toUpperCase().replace("0X", "0x"), amount: 20, time: now - 3_600_000 });
+    savePending("pm-dep-1", { script: "deposit", mainWallet: main, amount: 50, time: now });
+    savePending("pm-wd-other", { script: "withdraw", mainWallet: "0x4444444444444444444444444444444444444444", amount: 9, time: now });
+    const err = (() => {
+      try {
+        otherWithdrawal(main, "pm-wd-new", { now });
+      } catch (e) {
+        return e;
+      }
+      return null;
+    })();
+    assert.equal(err?.code, "WITHDRAWAL_UNFINISHED");
+    assert.match(err.message, /20 USDC at 2026-12-15 09:00 UTC \(key pm-wd-old\)/);
+    assert.match(err.hint, /--resume pm-wd-old/);
+    assert.match(err.hint, /--another/);
+    assert.deepEqual(err.data.unfinished, [{ key: "pm-wd-old", amountUsdc: 20, startedAt: "2026-12-15T09:00:00.000Z" }]);
+    otherWithdrawal(main, "pm-wd-old", { now });
+    otherWithdrawal(main, "pm-wd-new", { now, another: true });
+    otherWithdrawal(main, "pm-wd-new", { now: now + WITHDRAW_OPEN_MS });
+    clearPending("pm-wd-old");
+    otherWithdrawal(main, "pm-wd-new", { now });
+  } finally {
+    process.env.HOME = prev;
+  }
+});
+
+test("withdraw.mjs runs the guard before it saves or signs, and takes --another", () => {
+  const src = readFileSync(join(SCRIPTS_DIR, "withdraw.mjs"), "utf8");
+  assert.match(src, /another: \{ type: "boolean" \}/);
+  const guard = src.indexOf("otherWithdrawal(main, key");
+  assert.ok(guard > 0);
+  assert.ok(guard < src.indexOf("readHlBalances(main)"));
+  assert.ok(guard < src.indexOf("savePending(key, rec)"));
+  assert.ok(guard < src.indexOf("exchange.withdraw3"));
 });
 
 test("paths come from import.meta.url, not ~/skills", () => {

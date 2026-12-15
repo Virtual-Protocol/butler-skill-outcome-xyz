@@ -219,7 +219,7 @@ perps of the SAME account. On a unified account it moves nothing. Not resumable.
 
 ### withdraw.mjs (wallet signature: card on the main wallet)
 
-`--amount <usdc> | --all [--idempotency-key <key>]` or `--resume <key>`
+`--amount <usdc> | --all [--idempotency-key <key>] [--another]` or `--resume <key>`
 
 Withdraws USDC from Hyperliquid to Arbitrum, always to the signing wallet itself: there is
 no destination flag, and the signer refuses any other destination. The trading key cannot
@@ -236,6 +236,10 @@ Arbitrum in about 5 minutes. A live duty with its own wallet signs with no card.
 - The step is saved (amount and nonce) before signing. `--resume <key>` rebuilds the same
   signature request, looks for the withdrawal in Hyperliquid's ledger by nonce first, and
   only sends when it is absent, so it can never withdraw twice.
+- A new key is refused with `WITHDRAWAL_UNFINISHED` (nothing signed or sent) while another
+  saved withdrawal of the same wallet from the last 2 days (Hyperliquid's nonce window) has not
+  finished: `data.unfinished` lists each one's key, amount and start. Run `--resume <that key>`
+  first. `--another` skips this check, only on the owner's own ask after hearing it.
 - `withdraw_pending`: `amountUsdc`, `feeUsdc`, `receiveUsdc`, `hlConfirmed` (the ledger
   already shows it), `arrivesInMinutes` (5), `destination`. The USDC is not on Arbitrum yet:
   run status.mjs until `arbitrum.usdc` shows it.
@@ -245,7 +249,8 @@ Arbitrum in about 5 minutes. A live duty with its own wallet signs with no card.
   `WITHDRAW_REFUSED` (`data.raw` is Hyperliquid's text; nothing was withdrawn),
   `WITHDRAW_ALREADY_SUBMITTED` (the nonce is already used: do not withdraw again),
   `WITHDRAW_UNKNOWN` (transport failure; may have gone through: `--resume`), `RESUME_NOT_FOUND`,
-  `RESUME_MISMATCH`, `SIGN_TYPE_REFUSED` (signer refused the typed data), `DEV_CAP_EXCEEDED`.
+  `RESUME_MISMATCH`, `WITHDRAWAL_UNFINISHED`, `SIGN_TYPE_REFUSED` (signer refused the typed data),
+  `DEV_CAP_EXCEEDED`.
 
 ### bet.mjs (the one bet command: chat and duties)
 
