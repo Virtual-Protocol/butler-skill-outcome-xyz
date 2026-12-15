@@ -131,7 +131,8 @@ never held, traded or ordered an outcome. A wallet whose bets all settled is `do
 `UNEXPECTED`, `BAD_ARGS` (not a 0x address).
 
 `done` also carries top-level `closeOut` (built by `scripts/lib/closeout.mjs`, the one function `venue.mjs precheck` wraps):
-`{freeUsd:0, inTransitUsd:0, positions:[{key,title,valueUsd,size,fairPrice,fairSource:"mid"|null,closePrice,entryPrice,expiresAt,closable}], orders:[{key,title,reservedUsd}], held:[{key,title,valueUsd}], holdUntil:null}`.
+`{freeUsd:0, inTransitUsd:0, positions:[{key,title,valueUsd,size,fairPrice,fairSource:"mid"|null,closePrice,entryPrice,expiresAt,closable}], orders:[{key,title,reservedUsd}], held:[{key,title,valueUsd}], holdUntil}`.
+`holdUntil` is the latest expiry among bets the close rule cannot sell yet that have not expired, null when there is none.
 `fairPrice` is the mid of the best bid and ask, null (and `closable: false`) when a side is empty; `closePrice` is the best bid. An error envelope carries `knownAccount: true` when the vault holds the wallet's trading key.
 
 ## Money-moving
